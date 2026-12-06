@@ -404,9 +404,11 @@ test_refusal_reason_names_the_next_step() {
   dir=$(make_secondmate_fixture "$TMP_ROOT/reason-home")
   nl=$'\n'
 
-  out=$(jq -cn --arg command "cd $dir && bin/fm-status.sh" --arg cwd "$dir" '{tool_input:{command:$command},cwd:$cwd}' \
+  # A literal absolute cd to the home is exempt; a relative one is not, and its
+  # reason then says the shell is already there.
+  out=$(jq -cn --arg command "cd . && bin/fm-status.sh" --arg cwd "$dir" '{tool_input:{command:$command},cwd:$cwd}' \
     | "$dir/bin/fm-cd-pretool-check.sh" --claude 2>&1); rc=$?
-  expect_code 2 "$rc" "a redundant cd to the home must still be denied"
+  expect_code 2 "$rc" "a redundant relative cd to the home must still be denied"
   assert_contains "$out" 'already at the home' "a cd to the home must say the shell is already there"
   assert_contains "$out" 'drop the cd' "a cd to the home must say to drop the cd"
 
