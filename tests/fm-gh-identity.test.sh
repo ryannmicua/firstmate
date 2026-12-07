@@ -14,7 +14,7 @@ APP="$ROOT/bin/fm-gh-identity.sh"
 TMP_ROOT=$(fm_test_tmproot fm-gh-identity)
 FAKE_TOKEN=ghs_FakeInstallationToken0001
 USER_TOKEN=ghp_FakeMachineUserToken0001
-OWNER_LOGIN_SECRET=owner-credential-should-never-answer
+OWNER_LOGIN_SECRET='owner-credential-should-never-answer'
 
 command -v openssl >/dev/null 2>&1 || { echo "skip: openssl not installed"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not installed"; exit 0; }
