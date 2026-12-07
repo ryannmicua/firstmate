@@ -1758,7 +1758,7 @@ fm_backend_busy_state() {  # <backend> <target>
 # fm_composer_classify_screen) - so no backend can hold a private shape
 # assumption; zellij's classifier reads `dump-screen --ansi`, which replaced
 # its old no-classifier content-diff reporting.
-FM_BACKEND_COMPOSER_STATE="tmux herdr zellij orca cmux paseo rex"
+FM_BACKEND_COMPOSER_STATE="tmux herdr zellij orca cmux paseo rex t3code tern hc"
 
 fm_backend_composer_state_supported() {  # <backend>
   fm_backend_list_contains "$FM_BACKEND_COMPOSER_STATE" "$1"
