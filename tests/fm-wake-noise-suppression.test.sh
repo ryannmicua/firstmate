@@ -464,7 +464,7 @@ test_probe_capture_coverage_matches_presenting_drain() {
 }
 
 test_enrichment_has_one_budget() {
-  local dir out started i
+  local dir out started i baseline
   dir="$TMP_ROOT/enrichment-budget"
   mkdir -p "$dir/data"
   printf '# Backlog\n\n' > "$dir/data/backlog.md"
@@ -477,9 +477,17 @@ test_enrichment_has_one_budget() {
   for i in 1 2 3 4 5 6 7; do
     in_home "$dir" "$OUTCOMES" append --task "t$i" --verdict captain --summary "task $i pending" >/dev/null
   done
+  # The drain's own cost varies by host, so bound the enrichment against a fast-stub drain
+  # of the same home: seven unshared 1s timeouts would add about 7s, one shared budget about 1s.
+  printf '#!/usr/bin/env bash\nexit 0\n' > "$dir/fast-state"
+  chmod +x "$dir/fast-state"
+  cp -a "$dir" "$dir-baseline"
+  started=$SECONDS
+  in_home "$dir-baseline" env FM_CREW_STATE_BIN="$dir/fast-state" "$DRAIN" >/dev/null 2>&1 || true
+  baseline=$((SECONDS - started))
   started=$SECONDS
   out=$(in_home "$dir" env FM_OUTCOME_CREW_STATE_TIMEOUT=1 FM_CREW_STATE_BIN="$dir/slow-state" "$DRAIN" 2>/dev/null)
-  [ "$((SECONDS - started))" -lt 7 ] || fail "enrichment exceeded its aggregate budget"
+  [ "$((SECONDS - started))" -lt "$((baseline + 4))" ] || fail "enrichment exceeded its aggregate budget"
   assert_equals 1 "$(wc -l < "$dir/calls" | tr -d '[:space:]')" "remaining tasks must not start new reads after the deadline"
   assert_contains "$out" "t7: task 7 pending" "all captain outcomes must still be presented"
   assert_contains "$out" "enrichment budget exhausted" "remaining current states must explicitly be unavailable"

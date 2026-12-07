@@ -35,7 +35,7 @@ mkdir -p "$TMP_ROOT"
 TMP_ROOT=$(cd "$TMP_ROOT" && pwd)
 trap 'rm -rf "$TMP_ROOT"' EXIT
 
-VERIFIED_HARNESSES="claude codex opencode pi pi-signed grok kimi cursor muse omp devin commandcode"
+VERIFIED_HARNESSES="claude codex opencode pi pi-signed grok kimi cursor muse omp devin commandcode cortex"
 
 # The expectation table, written out independently of the implementation so a
 # silent change to either side shows up here. The fourth field is the composer
@@ -50,7 +50,7 @@ verified_adapter_contract() {  # <harness> -> exit command, interrupt key, repea
     pi-signed) printf '/quit\tEscape\t1\t\n' ;;
     omp) printf '/quit\tEscape\t1\t\n' ;;
     devin) printf '/quit\tEscape\t2\t\n' ;;
-    commandcode) printf '/quit\tEscape\t1\t\n' ;;
+    commandcode|cortex) printf '/quit\tEscape\t1\t\n' ;;
     grok) printf '/exit\tC-c\t1\t\n' ;;
     kimi) printf '/exit\tEscape\t1\t\n' ;;
     cursor) printf '/exit\tEscape\t1\t\n' ;;
@@ -609,7 +609,7 @@ test_unverified_harness_is_refused() {
 
 test_backend_key_capability_matrix() {
   local backend key
-  for backend in tmux herdr zellij cmux paseo rex; do
+  for backend in tmux herdr zellij cmux paseo rex tern; do
     # C-u is the composer clear muse's interrupt needs; every session provider
     # but Orca normalizes it (bin/backends/*.sh).
     for key in Escape Enter C-c C-u; do
@@ -671,22 +671,33 @@ test_orca_refuses_an_escape_harness_interrupt() {
 
 test_unverified_state_backends_refuse_stop_verbs() {
   local dir out rc backend
-  for backend in zellij cmux; do
+  for backend in zellij cmux tern; do
     dir=$(new_case "nostate-$backend")
-    if [ "$backend" = zellij ]; then
-      add_task "$dir" t1 claude ship zellij "sess:7"
-      {
-        echo "zellij_session=sess"
-        echo "zellij_tab_id=1"
-        echo "zellij_pane_id=7"
-      } >> "$dir/home/state/t1.meta"
-    else
-      add_task "$dir" t1 claude ship cmux "ws1:surface1"
-      {
-        echo "cmux_workspace_id=ws1"
-        echo "cmux_surface_id=surface1"
-      } >> "$dir/home/state/t1.meta"
-    fi
+    case "$backend" in
+      zellij)
+        add_task "$dir" t1 claude ship zellij "sess:7"
+        {
+          echo "zellij_session=sess"
+          echo "zellij_tab_id=1"
+          echo "zellij_pane_id=7"
+        } >> "$dir/home/state/t1.meta"
+        ;;
+      cmux)
+        add_task "$dir" t1 claude ship cmux "ws1:surface1"
+        {
+          echo "cmux_workspace_id=ws1"
+          echo "cmux_surface_id=surface1"
+        } >> "$dir/home/state/t1.meta"
+        ;;
+      tern)
+        add_task "$dir" t1 claude ship tern "9007199254740993:9223372036854775807"
+        {
+          echo "tern_session_id=9007199254740993"
+          echo "tern_tab_id=9007199254740995"
+          echo "tern_block_id=9223372036854775807"
+        } >> "$dir/home/state/t1.meta"
+        ;;
+    esac
     out=$(run_control "$dir" t1 exit); rc=$?
     expect_code 1 "$rc" "exit on $backend should refuse"$'\n'"$out"
     assert_contains "$out" "no recovery-grade agent-state classifier" \
@@ -705,7 +716,7 @@ test_unverified_state_backends_refuse_stop_verbs() {
 # relaunch onto commandcode there while the running agent is untouched.
 test_commandcode_relaunch_off_tmux_and_herdr_refuses_before_stopping() {
   local dir out rc backend meta_before
-  for backend in zellij cmux orca; do
+  for backend in zellij cmux orca tern; do
     dir=$(new_case "cc-relaunch-$backend")
     case "$backend" in
       zellij)
@@ -715,6 +726,10 @@ test_commandcode_relaunch_off_tmux_and_herdr_refuses_before_stopping() {
       cmux)
         add_task "$dir" t1 claude ship cmux "ws1:surface1"
         printf 'cmux_workspace_id=ws1\ncmux_surface_id=surface1\n' >> "$dir/home/state/t1.meta"
+        ;;
+      tern)
+        add_task "$dir" t1 claude ship tern "9007199254740993:9223372036854775807"
+        printf 'tern_session_id=9007199254740993\ntern_tab_id=9007199254740995\ntern_block_id=9223372036854775807\n' >> "$dir/home/state/t1.meta"
         ;;
       orca)
         add_task "$dir" t1 claude ship orca "term-1"
@@ -739,12 +754,34 @@ test_commandcode_relaunch_off_tmux_and_herdr_refuses_before_stopping() {
   pass "fm-control relaunch: commandcode off tmux and herdr is refused before the running agent is stopped"
 }
 
+test_hermes_profile_refusals_preserve_running_worker() {
+  local dir out rc before
+  dir=$(new_case hermes-preflight)
+  add_task "$dir" t1 claude
+  alive_as "$dir" claude
+  before=$(cat "$dir/home/state/t1.meta")
+  out=$(run_control "$dir" t1 relaunch --harness hermes --model unsupported --note x); rc=$?
+  expect_code 1 "$rc" "Hermes must refuse a model override before stopping: $out"
+  assert_contains "$out" 'profile-owned' 'Hermes model diagnostic missing'
+  [ -z "$(literals "$dir")$(keys_sent "$dir")" ] || fail 'invalid Hermes model stopped the current worker'
+  mkdir -p "$dir/profile"
+  printf '#!/bin/sh\nprintf "%%s\\n" "%s/config.yaml"\n' "$dir/profile" > "$dir/fakebin/hermes"
+  chmod +x "$dir/fakebin/hermes"
+  printf '{"pid":%s,"gateway_state":"running","restart_requested":false,"active_agents":1,"updated_at":"%s"}\n' "$$" "$(date -u +%Y-%m-%dT%H:%M:%S+00:00)" > "$dir/profile/gateway_state.json"
+  out=$(run_control "$dir" t1 relaunch --harness hermes --note x); rc=$?
+  expect_code 1 "$rc" "Hermes must refuse a mid-turn gateway before stopping: $out"
+  assert_contains "$out" 'gateway' 'Hermes gateway diagnostic missing'
+  [ -z "$(literals "$dir")$(keys_sent "$dir")" ] || fail 'Hermes gateway refusal stopped the current worker'
+  [ "$(cat "$dir/home/state/t1.meta")" = "$before" ] || fail 'Hermes preflight changed task metadata'
+  pass 'fm-control relaunch: Hermes profile model and gateway refusals preserve the current worker'
+}
+
 test_state_verified_backends_are_exactly_tmux_herdr_and_rex() {
   fm_control_backend_state_verified tmux || fail "tmux has a recovery-grade classifier"
   fm_control_backend_state_verified herdr || fail "herdr has a recovery-grade classifier"
   fm_control_backend_state_verified rex || fail "rex has a recovery-grade classifier"
   local backend
-  for backend in zellij orca cmux paseo; do
+  for backend in zellij orca cmux paseo tern; do
     fm_control_backend_state_verified "$backend" \
       && fail "$backend has no recovery-grade classifier and must not claim one"
   done
@@ -1342,6 +1379,52 @@ EOF
   pass "fm-control-lib: only a runtime's own recorded session has a relaunch resume form"
 }
 
+test_claude_session_resume_needs_a_recorded_transcript_backed_session() {
+  local d root glob_root harness rid wt id other got
+  d=$(fm_test_tmproot claude-resume)
+  mkdir -p "$d"
+  root="$d/claude"
+  wt="$d/worktree"
+  id=0a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d
+  other=ffffffff-eeee-4ddd-8ccc-bbbbbbbbbbbb
+  mkdir -p "$root/sessions" "$root/projects/-some-worktree"
+  printf '{"pid":4242,"sessionId":"%s","cwd":"%s"}\n' "$id" "$wt" > "$root/sessions/4242.json"
+  printf '{"pid":4343,"sessionId":"%s","cwd":"%s/elsewhere"}\n' "$other" "$d" > "$root/sessions/4343.json"
+  printf '{"pid":4444,"sessionId":"not-a-uuid","cwd":"%s"}\n' "$wt" > "$root/sessions/4444.json"
+
+  got=$(fm_control_claude_session_id "$root" "$wt" 4343 9999 4444 4242) \
+    || fail "the worktree's session file was not found among the candidate pids"
+  [ "$got" = "$id" ] || fail "expected session $id from the matching cwd, got '$got'"
+  fm_control_claude_session_id "$root" "$wt" 4343 4444 9999 >/dev/null \
+    && fail "a foreign cwd, a malformed id, and a missing file must each yield no session"
+
+  harness=claude rid=$id
+  fm_control_claude_resumable_session "$root" "$harness" "$rid" >/dev/null \
+    && fail "a session without a transcript must not be resumable"
+  : > "$root/projects/-some-worktree/$id.jsonl"
+  got=$(fm_control_claude_resumable_session "$root" "$harness" "$rid") \
+    || fail "a recorded session with a transcript must be resumable"
+  [ "$got" = "$id" ] || fail "expected resumable session $id, got '$got'"
+
+  glob_root="$d/claude[work]"
+  mkdir -p "$glob_root/projects/-some-worktree"
+  : > "$glob_root/projects/-some-worktree/$id.jsonl"
+  got=$(fm_control_claude_resumable_session "$glob_root" claude "$id") \
+    || fail "a Claude root whose name holds glob characters must still find its transcript"
+  [ "$got" = "$id" ] || fail "expected resumable session $id under the bracketed root, got '$got'"
+
+  harness=pi rid=$id
+  fm_control_claude_resumable_session "$root" "$harness" "$rid" >/dev/null \
+    && fail "a record whose harness is not claude must not resume"
+  harness=claude rid=
+  fm_control_claude_resumable_session "$root" "$harness" "$rid" >/dev/null \
+    && fail "a record with no session id must not resume"
+  harness=claude rid=../../etc
+  fm_control_claude_resumable_session "$root" "$harness" "$rid" >/dev/null \
+    && fail "a malformed session id must not resume"
+  pass "fm-control-lib: a Claude relaunch resumes only a recorded, transcript-backed session of the same harness"
+}
+
 test_exit_types_each_harness_verified_command
 test_opencode_exit_matches_recorded_major
 test_opencode2_exit_retries_ctrl_c_once
@@ -1355,12 +1438,14 @@ test_opencode_interrupts_twice_and_others_once
 test_unverified_harness_is_refused
 test_harness_family_resolution
 test_relaunch_resume_flag_is_per_adapter_and_reference_owner
+test_claude_session_resume_needs_a_recorded_transcript_backed_session
 test_prefixed_recorded_harness_reaches_each_control_verb
 test_backend_key_capability_matrix
 test_harness_kind_capability
 test_orca_refuses_an_escape_harness_interrupt
 test_unverified_state_backends_refuse_stop_verbs
 test_commandcode_relaunch_off_tmux_and_herdr_refuses_before_stopping
+test_hermes_profile_refusals_preserve_running_worker
 test_state_verified_backends_are_exactly_tmux_herdr_and_rex
 test_window_label_is_refused_with_the_exact_id
 test_explicit_endpoint_is_refused
