@@ -1,0 +1,11 @@
+target=9c3fc83f0cf61a1c1de6827c40ce9f2e2d0c2c64
+merge=128acde918c89d98ec591492937e5b253f1d8047
+upstream_parent=8403431773b57543a2514e5aecc03f92f664ba85
+post_merge_commit_count=5
+
+post_merge_commits_oldest_first:
+1e04bd71 test: cover paseo-agent capability answers and the home-cd exemption
+6fa2ee9e docs: list every change the fork carries after the upstream merge
+a08ff3f9 test: bound wake-noise enrichment against a baseline drain of the same home
+26de4418 fix(backend): give t3code, tern and hc the composer check upstream added
+9c3fc83f test: quote the gh-identity owner fixture so ShellCheck reads it as a string
