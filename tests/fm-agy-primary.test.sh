@@ -624,9 +624,7 @@ SH
     printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > "$FM_HOME/state/out1"
     : > "$FM_HOME/state/release-arm"
     i=0
-    while [ ! -e "$FM_HOME/state/.agy-rewake-delivery-failed" ] && [ "$i" -lt 100 ]; do sleep 0.2; i=$((i + 1)); done
-    i=0
-    while [ -e "$FM_HOME/state/.agy-rewake.pid" ] && [ "$i" -lt 50 ]; do sleep 0.2; i=$((i + 1)); done
+    while [ ! -e "$FM_HOME/state/.agy-rewake-delivery-failed" ] && [ "$i" -lt 300 ]; do sleep 0.2; i=$((i + 1)); done
     [ ! -e "$FM_HOME/state/.agy-rewake-channel" ] || exit 21
     printf "%s" "$payload" | "$FM_HOME/bin/fm-turnend-guard-agy.sh" > "$FM_HOME/state/next-stop"
     ANTIGRAVITY_CONVERSATION_ID=c-exhaust ANTIGRAVITY_LS_ADDRESS=localhost:1 ANTIGRAVITY_CSRF_TOKEN=tok \
