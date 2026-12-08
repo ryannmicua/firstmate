@@ -1,0 +1,8 @@
+Scenario 1: clean default branch follows upstream
+upstream: synced 6a6825f..f8a4577
+local=f8a4577f92a17dc94db1e650310a00449ba028cd upstream=f8a4577f92a17dc94db1e650310a00449ba028cd
+content=v1 upstream
+
+Scenario 2: dirty user work is retained and reported
+upstream: STUCK: on branch main with uncommitted changes, 0 commits behind origin/main - needs attention
+head_unchanged=yes user_edit_retained=1
