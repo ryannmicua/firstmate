@@ -1079,7 +1079,9 @@ status_open_decisions() {  # <status-file> [<kind>]
   # The names are the lib's own so ShellCheck, which follows this sourced file,
   # does not retype a same-named string in a caller.
   local -a __fm_sod_keys=() __fm_sod_recs=()
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  [ -L "$f" ] && return 0
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] && [ -r "$f" ] || return 1
   kind=$(_fm_status_kind "$f" "$kind")
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
@@ -1253,15 +1255,17 @@ EOF
 # whose leading word is followed by neither whitespace, a colon, nor a bracket
 # tag cannot be a transition, because the fold's own declaration guard rejects it.
 status_key_closing_verb() {  # <status-file> <key>
-  local f=$1 want=$2 line resolve held open='' was verb='' kind event candidates
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  local f=$1 want=$2 line resolve held open='' was verb='' kind event candidates rc
+  [ -L "$f" ] && return 0
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] && [ -r "$f" ] || return 1
   [ -n "$want" ] || return 0
   kind=$(_fm_status_kind "$f")
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   candidates=$(grep -E \
     "^[[:space:]]*(needs-decision|blocked|done|failed|$resolve|$held)[[:space:]:[]" \
-    "$f") || [ "$?" -eq 1 ] || candidates=$(cat "$f")
+    "$f") || { rc=$?; [ "$rc" -eq 1 ] || return 1; candidates=''; }
   while IFS= read -r line || [ -n "$line" ]; do
     status_line_verb "$line" event
     case "$event:$kind" in
@@ -1330,7 +1334,8 @@ scan_open_decisions() {  # <state>
     [ -e "$f" ] || continue
     [ "$f" = "$exclude" ] && continue
     task=$(basename "$f"); task="${task%.status}"
-    open=$(status_open_decisions "$f") || continue
+    [ -L "$f" ] && continue
+    open=$(status_open_decisions "$f") || return 1
     [ -n "$open" ] || continue
     while IFS= read -r line; do
       [ -n "$line" ] || continue
@@ -1501,7 +1506,9 @@ _fm_status_file_mtime() {  # <status-file>
 # (the watcher and the away-mode daemon both classify the same stream) never
 # truncate each other's chunk.
 _fm_status_span_scratch() {  # <status-file>
-  printf '%s.span.%s' "$(_fm_open_decisions_cursor_path "$1")" "$$"
+  local base
+  base=$(_fm_open_decisions_cursor_path "$1") || return 1
+  mktemp "${base}.span.XXXXXX"
 }
 
 _fm_status_read_span() {  # <status-file> <start-offset> <byte-length>
@@ -1529,7 +1536,9 @@ status_open_decisions_incremental() {  # <status-file> [<captured-end-offset>] [
   local version='' size actual_size cur_ident resolve held chunk_file chunk_size line cursor_dirty=0
   local target_cursor kind fold_version timed=${3:-}
   case "$timed" in ''|timed) ;; *) return 2 ;; esac
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  [ -L "$f" ] && return 0
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] && [ -r "$f" ] || return 1
   kind=$(_fm_status_kind "$f")
   fold_version="$FM_OPEN_DECISIONS_FOLD_VERSION:$kind"
   cf=$(_fm_open_decisions_cursor_path "$f")
@@ -1656,7 +1665,8 @@ scan_open_decisions_incremental() {  # <state>
     [ -e "$f" ] || continue
     [ "$f" = "$exclude" ] && continue
     task=$(basename "$f"); task="${task%.status}"
-    open=$(status_open_decisions_incremental "$f") || continue
+    [ -L "$f" ] && continue
+    open=$(status_open_decisions_incremental "$f") || return 1
     [ -n "$open" ] || continue
     while IFS= read -r line; do
       [ -n "$line" ] || continue
@@ -1720,7 +1730,7 @@ status_snapshot_latest_event() {  # <status-file> <captured-endpoint> <captured-
     start=0
   fi
   length=$((endpoint - start))
-  scratch="$(_fm_status_span_scratch "$f").latest"
+  scratch=$(_fm_status_span_scratch "$f") || return 1
   _fm_status_read_span "$f" "$start" "$length" > "$scratch" 2>/dev/null \
     || { rm -f "$scratch"; return 1; }
   if record=$(LC_ALL=C perl -e '
@@ -2194,6 +2204,7 @@ scan_open_decisions_snapshot() {  # <state> <task-and-endpoint-snapshot>
   while IFS=$(printf '\t') read -r task endpoint ident; do
     [ -n "$task" ] || continue
     f="$state/$task.status"
+    [ -L "$f" ] && continue
     open=$(status_open_decisions_incremental "$f" "$endpoint") || return 1
     [ -n "$open" ] || continue
     while IFS= read -r line; do
@@ -2303,9 +2314,11 @@ status_open_decisions_cursor_offset() {  # <status-file>
 # print nothing.
 status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
   local f=$1 captured_end=${2:-} cf offset size actual_size chunk_file line rc=0
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  [ -L "$f" ] && return 0
+  [ -e "$f" ] || return 0
+  [ -f "$f" ] && [ -r "$f" ] || return 1
   cf=$(_fm_open_decisions_cursor_path "$f")
-  chunk_file="$cf.unread.$$"
+  chunk_file=$(_fm_status_span_scratch "$f") || return 1
   offset=$(status_presentation_cursor_offset "$f") || return 1
   case "$offset" in ''|*[!0-9]*) return 1 ;; esac
   actual_size=$(_fm_status_file_size "$f") || return 1
