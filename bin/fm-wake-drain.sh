@@ -693,7 +693,8 @@ print_branch_outcomes_section() {
         state_line=" current: unavailable ($FM_CREW_STATE_BIN $task did not answer within ${state_bound}s)"
       fi
     fi
-    captain_lines[i]="$OUTCOME_LINE$state_line"
+    cap_outcome_line "$OUTCOME_LINE$state_line" $((item_bytes - 1))
+    captain_lines[i]=$OUTCOME_LINE
     captain_line_bytes[i]=$OUTCOME_LINE_BYTES
     [ "$i" -lt "$shown" ] || shown=$((shown + 1))
     used=$bytes
@@ -702,7 +703,7 @@ print_branch_outcomes_section() {
 $captain
 ROWS
   if [ "$shown" -gt 0 ]; then
-    text="BRANCH OUTCOMES (captain outcomes the supervision session recorded for you, one line per task, oldest first; each line is followed by the task's current state from bin/fm-crew-state.sh):
+    text="BRANCH OUTCOMES (captain outcomes the supervision session recorded for you, one line per task, oldest first; each line is followed by the task's current state from bin/fm-crew-state.sh. check the task's current state first, including its still-open decisions listed above under OPEN DECISIONS; your reply to the captain covers only those outcomes still open, as if the settled ones had never been listed, and a settled one needs only the acknowledgement.):
 "
     for line in "${captain_lines[@]}"; do
       text="$text$line
