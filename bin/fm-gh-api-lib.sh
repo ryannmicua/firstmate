@@ -165,3 +165,24 @@ fm_gh_app_jwt() {
   [ -n "$sig" ] || return 1
   printf '%s.%s.%s' "$header" "$payload" "$sig"
 }
+
+# fm_gh_bot_helper <config-dir>: print the external gh-bot-identity helper to
+# call (contract: docs/configuration.md "External bot helper"). The path in
+# <config-dir>/gh-bot-identity-path wins over PATH. Returns 1 when no helper
+# is installed, so the caller keeps its built-in behaviour, and 2 with a
+# message when that file names no executable, so the caller stops rather than
+# acting as an identity the owner did not choose.
+fm_gh_bot_helper() {
+  local file="$1/gh-bot-identity-path" path=
+  if [ -e "$file" ]; then
+    IFS= read -r path < "$file" 2>/dev/null || [ -n "$path" ] || path=
+    path=${path%"${path##*[![:space:]]}"}
+    case "$path" in
+      /*) [ -x "$path" ] && [ ! -d "$path" ] && { printf '%s' "$path"; return 0; } ;;
+    esac
+    printf '%s names no executable gh-bot-identity (need one absolute path); fix or remove it\n' "$file" >&2
+    return 2
+  fi
+  path=$(command -v gh-bot-identity 2>/dev/null) || return 1
+  printf '%s' "$path"
+}

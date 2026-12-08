@@ -16,6 +16,16 @@ FAKE_TOKEN=ghs_FakeInstallationToken0001
 USER_TOKEN=ghp_FakeMachineUserToken0001
 OWNER_LOGIN_SECRET='owner-credential-should-never-answer'
 
+# A gh-bot-identity installed on this machine would replace the built-in
+# minting these cases test, so keep its directory off PATH.
+_clean_path=
+IFS=: read -r -a _path_dirs <<<"$PATH"
+for _d in "${_path_dirs[@]}"; do
+  [ -n "$_d" ] && [ ! -e "$_d/gh-bot-identity" ] && _clean_path="${_clean_path:+$_clean_path:}$_d"
+done
+PATH=$_clean_path
+unset _d _path_dirs _clean_path
+
 command -v openssl >/dev/null 2>&1 || { echo "skip: openssl not installed"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not installed"; exit 0; }
 
@@ -613,7 +623,39 @@ test_prepare_worker_resolves_identity_and_installation
 test_prepare_worker_reports_not_installed
 test_refuses_shared_private_key
 test_env_file_credentials_identity_and_cache
+test_installed_bot_helper_supplies_worker_tokens() {
+  local dir realbin helperbin out
+  make_world helper
+  dir="$HOME_DIR/state/t9.gh-identity"
+  helperbin="$TMP_ROOT/helper/helperbin"
+  realbin="$TMP_ROOT/helper/realbin"
+  mkdir -p "$helperbin" "$realbin"
+  printf '%s\n' '#!/usr/bin/env bash' \
+    "[ \"\$1 \$2\" = 'token acme/widget' ] && echo ghs_InventedHelperToken0002" > "$helperbin/gh-bot-identity"
+  chmod +x "$helperbin/gh-bot-identity"
+  # shellcheck disable=SC2016 # The fake gh expands its own environment.
+  printf '%s\n' '#!/usr/bin/env bash' 'echo "token=$GH_TOKEN"' > "$realbin/gh"
+  chmod +x "$realbin/gh"
+  out=$(env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE HOME="$HOME_DIR/user-home" FM_HOME="$HOME_DIR" \
+    FM_GH_API_URL=https://api.test.invalid PATH="$helperbin:$FAKEBIN:$PATH" "$APP" prepare-worker "$dir" acme/widget 2>&1) \
+    || fail "prepare-worker failed: $out"
+  assert_contains "$out" "worker tokens come from $helperbin/gh-bot-identity" "prepare-worker names the helper it will use"
+  out=$(env FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$helperbin:$FAKEBIN:$realbin:$PATH" gh pr list 2>&1)
+  assert_contains "$out" token=ghs_InventedHelperToken0002 "the worker gh wrapper did not use the helper's token"
+  out=$(printf 'protocol=https\nhost=github.com\npath=acme/widget.git\n\n' \
+    | env HOME="$HOME_DIR/user-home" PATH="$helperbin:$FAKEBIN:$PATH" "$APP" git-credential "$dir" get 2>&1)
+  assert_contains "$out" password=ghs_InventedHelperToken0002 "the worker credential did not come from the helper"
+  printf '%s\n' "$TMP_ROOT/helper/absent/gh-bot-identity" > "$HOME_DIR/config/gh-bot-identity-path"
+  out=$(printf 'protocol=https\nhost=github.com\npath=acme/widget.git\n\n' \
+    | env HOME="$HOME_DIR/user-home" PATH="$helperbin:$FAKEBIN:$PATH" "$APP" git-credential "$dir" get 2>&1)
+  assert_contains "$out" quit=1 "a broken helper path must stop rather than pick another identity"
+  assert_not_contains "$out" password= "a broken helper path answered anyway"
+  assert_contains "$out" 'names no executable gh-bot-identity' "a broken helper path is not explained"
+  pass "an installed gh-bot-identity supplies worker tokens and a broken helper path stops"
+}
+
 test_token_refresh_and_gh_wrapper
+test_installed_bot_helper_supplies_worker_tokens
 test_slug_of
 test_spawn_wires_app_identity
 test_token_identity_prepares_and_answers
