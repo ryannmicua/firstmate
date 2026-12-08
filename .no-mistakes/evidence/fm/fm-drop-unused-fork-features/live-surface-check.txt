@@ -1,0 +1,23 @@
+Product surface checks (run against checked-out worktree)
+
+Backend validation library:
+$ bash -c '. bin/fm-backend.sh; fm_backend_validate_spawn paseo-agent >/dev/null 2>&1; rc=$?; printf "paseo-agent spawn validation exit=%s\\n" "$rc"; fm_backend_validate_spawn tmux >/dev/null 2>&1; rc=$?; printf "tmux spawn validation exit=%s\\n" "$rc"'
+paseo-agent spawn validation exit=1
+tmux spawn validation exit=0
+
+Retained AgentMail send interface:
+$ bin/fm-agentmail-send.sh --help
+Usage includes --to, --reply-to-message, --repo, and --help.
+
+Removed executable surfaces:
+bin/fm-agentmail-daily.sh: absent
+bin/fm-attention.sh: absent
+bin/fm-wake-suppress-lib.sh: absent
+bin/fm-paseo-project.sh: absent
+bin/backends/paseo-agent.sh: absent
+
+End-to-end spawn attempt:
+$ FM_HOME=<disposable worktree home> FM_ROOT_OVERRIDE=<worktree> bin/fm-spawn.sh probe-task <worktree> --mode local-only --yolo off --backend paseo-agent
+exit=3
+error: no-mistakes gate agent must not drive the fleet (NO_MISTAKES_GATE set)
+The gate refusal occurred before backend validation; no bypass was attempted.
