@@ -405,7 +405,9 @@ time.sleep(120)
   fakebin=$(fm_fakebin "$dir/bin")
   printf '#!/usr/bin/env bash\nexit 1\n' > "$fakebin/ps"
   chmod +x "$fakebin/ps"
-  env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID PATH="$fakebin:$PATH" \
+  # FM_PROC_INFO_USE_PS=1 skips the Linux /proc route, so the stubbed ps is
+  # what leaves the identity unreadable.
+  env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID PATH="$fakebin:$PATH" FM_PROC_INFO_USE_PS=1 \
     bash -c '. "$0"; fm_session_lock_pid_blocks_reclaim "$1"' "$LIB" "$holder" \
     || { kill "$holder"; fail "a live thread-group leader with an unreadable identity was reclaimable"; }
   kill "$holder" 2>/dev/null
