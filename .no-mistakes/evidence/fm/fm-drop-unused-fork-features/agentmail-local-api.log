@@ -1,0 +1,5 @@
+AgentMail local API reply scenario
+message_id=synthetic-reply-1
+thread_id=synthetic-thread-1
+exit=0
+POST /v0/inboxes/agent%40example.test/messages/synthetic-original/reply {"to":["owner@example.test"],"text":"Synthetic reply body"}

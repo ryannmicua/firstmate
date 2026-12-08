@@ -1,0 +1,27 @@
+Captain hold with fleet ledger enabled
+add_exit=0
+ok: added live-drop-check (work) -> Queued
+task:
+  id: live-drop-check
+  title: validate captain hold event removal
+  state: queued
+  blocked: no
+  blocked_by: none
+  held: no
+  hold_reason: "-"
+  hold_kind: "-"
+  hold_until: "-"
+  kind: work
+  repo: "-"
+  priority: "-"
+  created: 2026-12-09
+  closed: "-"
+  deps: none
+  links: none
+  body: ""
+help[2]:
+  - Run `tasks-axi start live-drop-check --file={run-worktree}/.validation-live.Q8AhsJ/home/data/backlog.md` to move it to in flight
+  - Run `tasks-axi block live-drop-check --by <other> --file={run-worktree}/.validation-live.Q8AhsJ/home/data/backlog.md` to record a dependency
+hold_exit=0
+live-drop-check
+ledger=(no ledger records)

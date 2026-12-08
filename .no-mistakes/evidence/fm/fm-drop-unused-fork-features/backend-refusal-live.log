@@ -1,0 +1,4 @@
+Command: isolated lab home; scout spawn with removed backend paseo-agent
+fm-gate-refuse: gate agent lifecycle permitted only against lab home {run-worktree}/.validation-lab-home
+error: unknown backend 'paseo-agent' (known: tmux herdr zellij orca cmux paseo rex t3code tern hc)
+exit=1

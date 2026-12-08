@@ -1,0 +1,16 @@
+AgentMail local API inbox-intake scenario
+poll_exit=0
+inbox_list_exit=0
+1796771008-0J4Nh0
+    AgentMail email from owner@example.test (the owner) to agent@example.test
+    From the owner: an instruction for firstmate.
+    Subject: Synthetic intake
+    Received: 2026-12-09T00:00:00Z
+    Thread: synthetic-thread-1
+    Message: synthetic-inbound-1
+    Text:
+    Please review the synthetic request.
+API calls:
+GET /v0/inboxes/agent%40example.test/messages?limit=50&ascending=true&include_unauthenticated=true&include_spam=true&include_blocked=true
+GET /v0/inboxes/agent%40example.test/messages/synthetic-inbound-1
+PATCH /v0/inboxes/agent%40example.test/messages/synthetic-inbound-1 {"add_labels":["firstmate-seen"]}
