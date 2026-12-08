@@ -477,9 +477,12 @@ _fm_ps_exec_denied() {
 # so ps made the auto-arm lose its race with the turn-end guard.
 # Returns 1 when this route cannot answer (not Linux, unreadable files, a
 # pid that exited mid-read); the caller then asks ps exactly as before.
+# Test seam: FM_PROC_INFO_USE_PS=1 skips this route, for suites whose
+# stubbed ps names real pids as harness processes.
 _fm_proc_info_linux() {  # <pid>
   local pid=$1 root line rest comm args element
   local -a stat_fields argv
+  [ -z "${FM_PROC_INFO_USE_PS:-}" ] || return 1
   if [ -z "${_FM_PROC_IS_LINUX+x}" ]; then
     _FM_PROC_IS_LINUX=0
     [ "$(uname -s 2>/dev/null)" != Linux ] || _FM_PROC_IS_LINUX=1
@@ -487,8 +490,8 @@ _fm_proc_info_linux() {  # <pid>
   [ "$_FM_PROC_IS_LINUX" = 1 ] || return 1
   root=${FM_PROC_ROOT_OVERRIDE:-/proc}
   case $pid in '' | *[!0-9]*) return 1 ;; esac
-  IFS= read -r line < "$root/$pid/stat" 2>/dev/null || return 1
-  IFS= read -r comm < "$root/$pid/comm" 2>/dev/null || return 1
+  IFS= read -r line 2>/dev/null < "$root/$pid/stat" || return 1
+  IFS= read -r comm 2>/dev/null < "$root/$pid/comm" || return 1
   [ -r "$root/$pid/cmdline" ] || return 1
   # comm may contain spaces and parentheses, so field 4 (ppid) is read
   # after the LAST ") ", as _fm_proc_starttime_to in bin/fm-wake-lib.sh does.
@@ -499,7 +502,7 @@ _fm_proc_info_linux() {  # <pid>
   argv=()
   while IFS= read -r -d '' element || [ -n "$element" ]; do
     argv+=("$element")
-  done < "$root/$pid/cmdline" 2>/dev/null || return 1
+  done 2>/dev/null < "$root/$pid/cmdline" || return 1
   while [ "${#argv[@]}" -gt 0 ] && [ -z "${argv[${#argv[@]} - 1]}" ]; do
     unset 'argv[${#argv[@]} - 1]'
   done

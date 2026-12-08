@@ -27,6 +27,9 @@ set -u
 . "$ROOT/bin/fm-timeout-lib.sh"
 
 TMP_ROOT=$(fm_test_tmproot fm-startup-network-tests)
+# The stubbed ps in these cases names real pids as harness processes, so
+# fm_proc_info must ask it rather than read the real /proc.
+export FM_PROC_INFO_USE_PS=1
 DRAIN="$ROOT/bin/fm-wake-drain.sh"
 FM_TEST_CLEANUP_DIRS+=("$TMP_ROOT")
 trap fm_test_cleanup EXIT

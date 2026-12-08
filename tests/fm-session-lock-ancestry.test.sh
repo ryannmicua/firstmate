@@ -36,12 +36,8 @@ NAMED_OMP="$FAKEBIN/omp"
 
 # --- unit layer: identity behind a deterministic process table ---------------
 
-# An empty /proc, so fm_proc_info's Linux /proc route finds nothing and the
-# fake ps table below decides every process read.
-NO_PROC="$TMP_ROOT/no-proc"
-mkdir -p "$NO_PROC"
-
-# Run one library expression with <fakebin> shadowing ps. kill is stubbed so
+# Run one library expression with <fakebin> shadowing ps; FM_PROC_INFO_USE_PS
+# keeps fm_proc_info on that ps instead of the real /proc. kill is stubbed so
 # liveness questions are decided by the process table alone (FM_TEST_KILL_RC=1
 # makes every pid dead). The suite itself may run inside a Claude session whose
 # CLAUDE_CODE_SESSION_ID and CLAUDE_PID would leak into the expression, so both
@@ -52,7 +48,7 @@ lib_eval() {  # <fakebin> <expression>
   [ -z "${FM_TEST_SESSION_ID:-}" ] || session_env+=("CLAUDE_CODE_SESSION_ID=$FM_TEST_SESSION_ID")
   [ -z "${FM_TEST_CLAUDE_PID:-}" ] || session_env+=("CLAUDE_PID=$FM_TEST_CLAUDE_PID")
   env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID ${session_env[@]+"${session_env[@]}"} \
-    PATH="$fakebin:$PATH" FM_PROC_ROOT_OVERRIDE="$NO_PROC" bash -c "
+    PATH="$fakebin:$PATH" FM_PROC_INFO_USE_PS=1 bash -c "
     . \"\$0\"
     kill() { return \${FM_TEST_KILL_RC:-0}; }
     $expr

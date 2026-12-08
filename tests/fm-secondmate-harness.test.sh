@@ -68,6 +68,9 @@ unset CLAUDECODE PI_CODING_AGENT FM_PI_HARNESS GROK_AGENT CURSOR_AGENT CURSOR_IN
 BASE_PATH=${FM_TEST_BASE_PATH:-/usr/bin:/bin:/usr/sbin:/sbin}
 fm_git_identity fmtest fmtest@example.com
 TMP_ROOT=$(fm_test_tmproot fm-secondmate-harness)
+# The stubbed ps in these cases names real pids as harness processes, so
+# fm_proc_info must ask it rather than read the real /proc.
+export FM_PROC_INFO_USE_PS=1
 export FM_BACKEND=tmux
 
 # Every claude launch pre-registers workspace trust for the directory it starts
