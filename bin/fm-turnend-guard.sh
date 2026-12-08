@@ -70,7 +70,8 @@
 #      own under the shared ancestry-or-trusted-id verdict exits with a read-only
 #      diagnostic instead of blocking a session that cannot repair supervision
 #      without stealing ownership;
-#   3. otherwise wait briefly (FM_CLAUDE_AUTOARM_SYNC_WAIT_MS, default 800ms)
+#   3. otherwise wait until FM_CLAUDE_AUTOARM_SYNC_WAIT_MS (default 5000ms)
+#      after this guard started, returning as soon as a proof appears,
 #      for the auto-arm to claim this home (a live OPEN generation claim in the
 #      state/.claude-autoarm-epoch ledger - fm_autoarm_claim_open - or a legacy
 #      build's lock-holding claim under the legacy abandonment proof) or to
@@ -91,6 +92,16 @@
 #      unbounded re-block loop below that override.
 set -u
 
+# Store the wall clock in microseconds in the named variable, without a fork.
+# EPOCHREALTIME's decimal separator follows the locale, so every non-digit is
+# dropped; a bash without it (macOS's 3.2) falls back to whole seconds.
+guard_now_us_to() {  # <output-variable>
+  local _guard_now=${EPOCHREALTIME:-}
+  _guard_now=${_guard_now//[!0-9]/}
+  [ -n "$_guard_now" ] || _guard_now="$(date +%s)000000"
+  printf -v "$1" '%s' "$_guard_now"
+}
+guard_now_us_to GUARD_START_US
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 FM_ROOT="${FM_ROOT_OVERRIDE:-$(cd "$SCRIPT_DIR/.." && pwd)}"
 FM_HOME="${FM_HOME:-${FM_ROOT_OVERRIDE:-$FM_ROOT}}"
@@ -101,10 +112,10 @@ WATCH="$SCRIPT_DIR/fm-watch.sh"
 CLAUDE_MODE=0
 CURSOR_MODE=0
 AGY_MODE=0
-SYNC_WAIT_MS=${FM_CLAUDE_AUTOARM_SYNC_WAIT_MS:-800}
+SYNC_WAIT_MS=${FM_CLAUDE_AUTOARM_SYNC_WAIT_MS:-5000}
 EPOCH_FRESH=${FM_CLAUDE_AUTOARM_EPOCH_FRESH:-15}
 BLOCK_BUDGET=${FM_CLAUDE_TURNEND_BLOCK_BUDGET:-3}
-case "$SYNC_WAIT_MS" in ''|*[!0-9]*) SYNC_WAIT_MS=800 ;; esac
+case "$SYNC_WAIT_MS" in ''|*[!0-9]*) SYNC_WAIT_MS=5000 ;; esac
 case "$EPOCH_FRESH" in ''|*[!0-9]*|0) EPOCH_FRESH=15 ;; esac
 case "$BLOCK_BUDGET" in ''|*[!0-9]*|0) BLOCK_BUDGET=3 ;; esac
 
@@ -544,8 +555,12 @@ failure_episode_verified() {
   esac
 }
 
-i=0
-while [ "$i" -lt $((SYNC_WAIT_MS / 100)) ]; do
+# The deadline is wall-clock time from this guard's start, not a count of
+# polls: the auto-arm starts on the same Stop and needs seconds to claim, and
+# the checks in each poll take time of their own.
+now_us=0
+guard_now_us_to now_us
+while [ "$now_us" -lt $((GUARD_START_US + SYNC_WAIT_MS * 1000)) ]; do
   if autoarm_owns_recovery; then
     if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then
       fm_failure_episode_reset "$STATE" || exit 2
@@ -553,7 +568,7 @@ while [ "$i" -lt $((SYNC_WAIT_MS / 100)) ]; do
     exit 0
   fi
   sleep 0.1
-  i=$((i + 1))
+  guard_now_us_to now_us
 done
 if autoarm_owns_recovery; then
   if fm_watcher_healthy "$STATE" "$WATCH" "$GRACE" "$FM_HOME"; then

@@ -1597,6 +1597,48 @@ test_hook_claude_mode_allows_when_autoarm_owner_alive() {
   pass "fm-turnend-guard --claude: a live arming epoch advances once and repeated observation is idempotent"
 }
 
+# The same-Stop auto-arm needs seconds to record its claim on a busy host, and
+# the guard starts at the same instant. The guard's default wait is a wall-clock
+# deadline long enough for that claim: a claim landing 2 s after the guard
+# starts must allow the stop with no banner.
+test_hook_claude_mode_default_wait_sees_a_slow_autoarm_claim() {
+  local dir pid writer out status
+  dir=$(make_primary_dir "$TMP_ROOT/hook-claude-slow-claim")
+  : > "$dir/state/task1.meta"
+  sleep 60 &
+  pid=$!
+  (
+    sleep 2
+    record_autoarm_owner "$dir" "$pid"
+    printf 'epoch=4 owner_pid=%s outcome=arming updated_at=%s\n' "$pid" "$(date +%s)" > "$dir/state/.claude-autoarm-epoch"
+  ) &
+  writer=$!
+  out=$(unset FM_CLAUDE_AUTOARM_SYNC_WAIT_MS; run_hook_claude "$dir" false); status=$?
+  wait "$writer" 2>/dev/null || true
+  kill "$pid" 2>/dev/null || true
+  wait "$pid" 2>/dev/null || true
+  expect_code 0 "$status" "--claude default wait must see an auto-arm claim recorded 2 s after the guard starts"
+  assert_not_contains "$out" "TURN WOULD END BLIND" "--claude must not print the blind-turn banner for a claim that lands within the wait"
+  pass "fm-turnend-guard --claude: the default wait sees a slow auto-arm claim and prints no banner"
+}
+
+# With no auto-arm at all, the default wait still ends at its wall-clock
+# deadline (5 s after the guard starts) and blocks with the banner.
+test_hook_claude_mode_default_wait_blocks_at_its_deadline() {
+  local dir out status start end elapsed
+  dir=$(make_primary_dir "$TMP_ROOT/hook-claude-deadline")
+  : > "$dir/state/task1.meta"
+  start=$(date +%s)
+  out=$(unset FM_CLAUDE_AUTOARM_SYNC_WAIT_MS; run_hook_claude "$dir" false); status=$?
+  end=$(date +%s)
+  elapsed=$((end - start))
+  expect_code 2 "$status" "--claude must still block when no auto-arm claims within the deadline"
+  assert_contains "$out" "TURN WOULD END BLIND" "--claude deadline block must carry the blind-turn banner"
+  [ "$elapsed" -ge 4 ] || fail "--claude default wait ended after ${elapsed}s, before its 5 s deadline"
+  [ "$elapsed" -le 20 ] || fail "--claude default wait took ${elapsed}s, far past its 5 s deadline"
+  pass "fm-turnend-guard --claude: with no auto-arm the default wait blocks at its deadline"
+}
+
 test_hook_claude_mode_repeated_failed_to_arming_interleavings_reach_fail_open() {
   local dir out status pid i count epoch
   dir=$(make_primary_dir "$TMP_ROOT/hook-claude-arming-interleavings")
@@ -2722,6 +2764,8 @@ test_pi_extension_reads_a_windows_tagged_session_lock
 test_hook_claude_mode_reblocks_stop_hook_active_when_unhealthy
 test_hook_claude_mode_reblocks_x_mode_without_tasks
 test_hook_claude_mode_allows_when_autoarm_owner_alive
+test_hook_claude_mode_default_wait_sees_a_slow_autoarm_claim
+test_hook_claude_mode_default_wait_blocks_at_its_deadline
 test_hook_claude_mode_repeated_failed_to_arming_interleavings_reach_fail_open
 test_hook_claude_mode_terminal_boundary_excludes_starting_owner
 test_hook_claude_mode_allows_on_fresh_rewake_epoch

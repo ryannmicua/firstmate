@@ -335,7 +335,7 @@ Under the default one-shot behavior, that re-opened the 2026-07-21 blind window.
 
 Before the Claude cooperative budget can re-block a Stop, the guard checks for a live foreign session-lock owner and takes the same safe diagnostic exit described under "Guard predicates" ([foreign session-lock owner](#foreign-session-lock-owner)).
 
-The Claude mode waits up to `FM_CLAUDE_AUTOARM_SYNC_WAIT_MS` (default 800 milliseconds).
+The Claude mode waits until `FM_CLAUDE_AUTOARM_SYNC_WAIT_MS` (default 5000 milliseconds) after the guard started, and stops waiting as soon as one of the conditions below holds.
 It allows the stop when any of these holds:
 
 - The watcher is healthy.

@@ -22,6 +22,9 @@ set -u
 TMP_ROOT=$(fm_test_tmproot fm-session-lock-ps-denied)
 
 LIB="$ROOT/bin/fm-session-lock-lib.sh"
+# These cases drive fm_proc_info's ps routes, including the one a ps that
+# cannot execute falls back to, so its Linux /proc route must stand aside.
+export FM_PROC_INFO_USE_PS=1
 
 # A denied ps: refuses to run at all, exactly like the blocked binary.
 make_denied_ps() {  # <fakebin>

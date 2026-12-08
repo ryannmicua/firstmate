@@ -36,7 +36,8 @@ NAMED_OMP="$FAKEBIN/omp"
 
 # --- unit layer: identity behind a deterministic process table ---------------
 
-# Run one library expression with <fakebin> shadowing ps. kill is stubbed so
+# Run one library expression with <fakebin> shadowing ps; FM_PROC_INFO_USE_PS
+# keeps fm_proc_info on that ps instead of the real /proc. kill is stubbed so
 # liveness questions are decided by the process table alone (FM_TEST_KILL_RC=1
 # makes every pid dead). The suite itself may run inside a Claude session whose
 # CLAUDE_CODE_SESSION_ID and CLAUDE_PID would leak into the expression, so both
@@ -47,11 +48,47 @@ lib_eval() {  # <fakebin> <expression>
   [ -z "${FM_TEST_SESSION_ID:-}" ] || session_env+=("CLAUDE_CODE_SESSION_ID=$FM_TEST_SESSION_ID")
   [ -z "${FM_TEST_CLAUDE_PID:-}" ] || session_env+=("CLAUDE_PID=$FM_TEST_CLAUDE_PID")
   env -u CLAUDE_CODE_SESSION_ID -u CLAUDE_PID ${session_env[@]+"${session_env[@]}"} \
-    PATH="$fakebin:$PATH" bash -c "
+    PATH="$fakebin:$PATH" FM_PROC_INFO_USE_PS=1 bash -c "
     . \"\$0\"
     kill() { return \${FM_TEST_KILL_RC:-0}; }
     $expr
   " "$LIB"
+}
+
+# On Linux fm_proc_info reads /proc instead of running ps three times per pid,
+# because each `ps -p` scans the whole process table. The two routes must agree
+# field for field, or a pid would get a different verdict depending on the route.
+test_proc_route_reports_what_ps_reports() {
+  local pid fake got want
+  if [ "$(uname -s)" != Linux ]; then
+    pass "fm_proc_info /proc route: not Linux, the ps route is the only route"
+    return 0
+  fi
+  for pid in $$ "$PPID"; do
+    got=$(bash -c '. "$0"; fm_proc_info "$1" && printf "%s|%s|%s" "$FM_PROC_COMM" "$FM_PROC_ARGS" "$FM_PROC_PPID"' "$LIB" "$pid") \
+      || fail "fm_proc_info could not read live pid $pid"
+    want="$(ps -o comm= -p "$pid")|$(ps -o args= -p "$pid")|$(ps -o ppid= -p "$pid" | tr -d ' ')"
+    [ "$got" = "$want" ] || fail "fm_proc_info for pid $pid gave [$got], ps gives [$want]"
+  done
+  # A fixture /proc proves the fields come from /proc and that
+  # FM_PROC_ROOT_OVERRIDE replaces it: pid 4242 exists only in the fixture.
+  fake="$TMP_ROOT/proc-route/proc"
+  mkdir -p "$fake/4242" "$fake/4243"
+  printf '4242 (my (agent)) S 77 4242 4242 0 -1\n' > "$fake/4242/stat"
+  printf 'my (agent)\n' > "$fake/4242/comm"
+  printf '/opt/agent/bin/agent\0--flag\0value with space\0' > "$fake/4242/cmdline"
+  printf '4243 (kworker/0:1) I 2 0 0 0 -1\n' > "$fake/4243/stat"
+  printf 'kworker/0:1\n' > "$fake/4243/comm"
+  : > "$fake/4243/cmdline"
+  got=$(FM_PROC_ROOT_OVERRIDE="$fake" bash -c '. "$0"; fm_proc_info 4242 && printf "%s|%s|%s" "$FM_PROC_COMM" "$FM_PROC_ARGS" "$FM_PROC_PPID"' "$LIB") \
+    || fail "fm_proc_info did not read the fixture /proc"
+  [ "$got" = 'my (agent)|/opt/agent/bin/agent --flag value with space|77' ] \
+    || fail "fm_proc_info misread the fixture process: [$got]"
+  got=$(FM_PROC_ROOT_OVERRIDE="$fake" bash -c '. "$0"; fm_proc_info 4243 && printf "%s|%s|%s" "$FM_PROC_COMM" "$FM_PROC_ARGS" "$FM_PROC_PPID"' "$LIB") \
+    || fail "fm_proc_info did not read the fixture kernel thread"
+  [ "$got" = 'kworker/0:1|[kworker/0:1]|2' ] \
+    || fail "fm_proc_info must report an empty cmdline as [comm], as ps does: [$got]"
+  pass "fm_proc_info /proc route: same comm, args and ppid as ps, and FM_PROC_ROOT_OVERRIDE replaces /proc"
 }
 
 test_version_named_session_is_identified_on_both_platforms() {
@@ -1808,6 +1845,7 @@ SH
 test_version_named_session_is_identified_on_both_platforms
 test_harness_at_namespace_pid1_is_examined
 test_capitalized_claude_launch_is_identified
+test_proc_route_reports_what_ps_reports
 test_bun_run_omp_is_identified_on_both_platforms
 test_ordinary_paths_are_never_harness_processes
 test_harness_beyond_a_gap_never_owns_the_lock
