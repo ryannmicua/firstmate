@@ -1,0 +1,5 @@
+CAPTAIN_DRAIN_RC=0
+BRANCH OUTCOMES (captain outcomes the supervision session recorded for you, one line per task, oldest first; each line is followed by the task's current state from bin/fm-crew-state.sh):
+[seq 1, recorded 0m ago] task-live: synthetic captain outcome current: state: unknown · source: none · no metadata for task-live
+BRANCH OUTCOMES: after processing them run bin/fm-branch-outcome.sh mark-processed --through 1; until then every drain presents them again
+REPLACED_STATUS_RC=0
