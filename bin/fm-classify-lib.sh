@@ -2319,19 +2319,19 @@ status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
   [ -f "$f" ] && [ -r "$f" ] || return 1
   cf=$(_fm_open_decisions_cursor_path "$f")
   chunk_file=$(_fm_status_span_scratch "$f") || return 1
-  offset=$(status_presentation_cursor_offset "$f") || return 1
-  case "$offset" in ''|*[!0-9]*) return 1 ;; esac
-  actual_size=$(_fm_status_file_size "$f") || return 1
+  offset=$(status_presentation_cursor_offset "$f") || { rm -f "$chunk_file"; return 1; }
+  case "$offset" in ''|*[!0-9]*) rm -f "$chunk_file"; return 1 ;; esac
+  actual_size=$(_fm_status_file_size "$f") || { rm -f "$chunk_file"; return 1; }
   actual_size=${actual_size//[[:space:]]/}
-  case "$actual_size" in ''|*[!0-9]*) return 1 ;; esac
+  case "$actual_size" in ''|*[!0-9]*) rm -f "$chunk_file"; return 1 ;; esac
   if [ -n "$captured_end" ]; then
-    case "$captured_end" in ''|*[!0-9]*) return 1 ;; esac
-    [ "$captured_end" -le "$actual_size" ] || return 1
+    case "$captured_end" in ''|*[!0-9]*) rm -f "$chunk_file"; return 1 ;; esac
+    [ "$captured_end" -le "$actual_size" ] || { rm -f "$chunk_file"; return 1; }
     size=$captured_end
   else
     size=$actual_size
   fi
-  [ "$offset" -lt "$size" ] || return 0
+  [ "$offset" -lt "$size" ] || { rm -f "$chunk_file"; return 0; }
   _fm_status_read_span "$f" "$offset" "$((size - offset))" > "$chunk_file" 2>/dev/null \
     || { rm -f "$chunk_file"; return 1; }
   while IFS= read -r line || [ -n "$line" ]; do
