@@ -135,7 +135,7 @@ test_credential_helper_answers_bot_or_owner() {
 }
 
 # fake_git <dir>: a git that writes each call's arguments one per line to
-# $GITLOG.<n>, answers origin's URL from FAKE_ORIGIN, and refuses the first
+# $GITLOG.<n>, answers origin's URLs from FAKE_ORIGIN and FAKE_PUSH_ORIGIN, and refuses the first
 # push with FAIL_PUSH when set.
 fake_git() {
   mkdir -p "$1"
@@ -143,6 +143,7 @@ fake_git() {
 #!/usr/bin/env bash
 case " $* " in
   *" config --get remote.origin.url "*) echo "${FAKE_ORIGIN:-}"; exit 0 ;;
+  *" remote get-url --push origin "*) echo "${FAKE_PUSH_ORIGIN:-${FAKE_ORIGIN:-}}"; exit 0 ;;
 esac
 n=1
 while [ -e "$GITLOG.$n" ]; do n=$((n + 1)); done
@@ -167,7 +168,7 @@ shim_git() {
 
 test_git_shim_targets_only_bot_repositories() {
   local out status
-  make_world shim 'acme/widget bot'
+  make_world shim 'acme/widget bot' 'acme/source bot'
   fake_git "$W/realbin"
   export GITLOG="$W/git.log"
   out=$(shim_git -C /tmp status)
@@ -188,7 +189,7 @@ test_git_shim_targets_only_bot_repositories() {
     "$SCRIPT" git "$HOME_DIR" push git@github.com:acme/widget.git HEAD:refs/heads/x 2>&1)
   status=$?
   expect_code 0 "$status" "a workflow refusal is retried"
-  assert_contains "$out" 'pushing again as the owner' "the retry is announced"
+  assert_contains "$out" "workflow files in acme/widget; pushing again as the owner's login" "the retry names its repository and account"
   assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" "the first push uses the bot"
   assert_no_grep 'credential.' "$GITLOG.2" "the retry drops the bot helper, so it runs as the owner"
   assert_grep 'insteadOf' "$GITLOG.2" "the retry keeps the remote rewrite"
@@ -200,6 +201,17 @@ test_git_shim_targets_only_bot_repositories() {
   [ ! -e "$GITLOG.2" ] || fail "any other push failure was retried"
   assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" "a remote name resolves to its URL"
   assert_contains "$out" non-fast-forward "the failure output reaches the caller"
+  rm -f "$GITLOG".*
+  out=$(run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/source.git \
+    FAKE_PUSH_ORIGIN=git@github.com:acme/widget.git "$SCRIPT" git "$HOME_DIR" push origin HEAD 2>&1)
+  assert_contains "$out" out "push output reaches the caller"
+  assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
+    "push identity follows pushurl rather than the fetch URL"
+  rm -f "$GITLOG".*
+  run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/source.git \
+    "$SCRIPT" git "$HOME_DIR" fetch origin >/dev/null
+  assert_grep 'credential.https://github.com/acme/source.git.helper=' "$GITLOG.1" \
+    "fetch identity continues to follow the fetch URL"
   pass "the git shim acts only on bot repositories and retries only a workflow refusal as the owner"
 }
 

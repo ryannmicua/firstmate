@@ -212,13 +212,13 @@ git_subcommand() {
   done
 }
 
-# git_remote_url <git> <args...>: print the URL a push, fetch, pull, or
-# ls-remote talks to: its first non-option argument, resolved through the
-# remote's configured URL when it is a remote name, or origin when absent.
+# git_remote_url <git> <subcommand> <args...>: print the URL a push, fetch,
+# pull, or ls-remote talks to: its first non-option argument, resolved through
+# the remote's configured URL when it is a remote name, or origin when absent.
 git_remote_url() {
-  local git=$1 seen=0 target=
+  local git=$1 sub=$2 seen=0 target=
   local -a global
-  shift
+  shift 2
   global=()
   while [ "$#" -gt 0 ]; do
     if [ "$seen" -eq 0 ]; then
@@ -238,7 +238,13 @@ git_remote_url() {
   [ -n "$target" ] || target=origin
   case "$target" in
     *:*|*/*) printf '%s' "$target" ;;
-    *) "$git" ${global[@]+"${global[@]}"} config --get "remote.$target.url" 2>/dev/null ;;
+    *)
+      if [ "$sub" = push ]; then
+        "$git" ${global[@]+"${global[@]}"} remote get-url --push "$target" 2>/dev/null
+      else
+        "$git" ${global[@]+"${global[@]}"} config --get "remote.$target.url" 2>/dev/null
+      fi
+      ;;
   esac
 }
 
@@ -252,7 +258,7 @@ action_git() {
     push|fetch|pull|ls-remote) ;;
     *) exec "$git" "$@" ;;
   esac
-  url=$(git_remote_url "$git" "$@") || url=
+  url=$(git_remote_url "$git" "$sub" "$@") || url=
   slug=$(fm_gh_slug_from_url "$url" 2>/dev/null) || slug=
   if [ -z "$slug" ] || ! uses_bot "$home" "$slug"; then
     exec "$git" "$@"
@@ -272,7 +278,7 @@ action_git() {
   { "$git" "${rewrite[@]}" "${creds[@]}" "$@" 2>&1 1>&3 | tee "$tmp" >&2; rc=${PIPESTATUS[0]}; } 3>&1
   if [ "$rc" -ne 0 ] && grep -q 'refusing to allow .* to create or update workflow' "$tmp"; then
     rm -f -- "$tmp"
-    warn "the bot may not change workflow files; pushing again as the owner"
+    warn "the bot may not change workflow files in $slug; pushing again as the owner's login"
     exec "$git" "${rewrite[@]}" "$@"
   fi
   rm -f -- "$tmp"
