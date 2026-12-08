@@ -1,0 +1,10 @@
+Scenario: Linux process facts use /proc and match ps
+Command: tests/fm-session-lock-ancestry.test.sh
+Observed: ok - fm_proc_info /proc route: same comm, args and ppid as ps, and FM_PROC_ROOT_OVERRIDE replaces /proc
+The scenario compared the running test shell and its parent against independent `ps -o comm=`, `ps -o args=`, and `ps -o ppid=` results, then drove fixture /proc entries for a command with spaces and a kernel thread. The suite later exited 1 at its separate known fixture-hook timeout (“the fixture hook never finished”).
+
+Scenario: Claude guard sees a delayed auto-arm claim
+Command: tests/fm-turnend-guard.test.sh
+Observed: ok - fm-turnend-guard --claude: the default wait sees a slow auto-arm claim and prints no banner
+Observed: ok - fm-turnend-guard --claude: with no auto-arm the default wait blocks at its deadline
+Observed: process exit status 0
