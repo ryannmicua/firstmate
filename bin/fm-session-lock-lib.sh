@@ -468,12 +468,59 @@ _fm_ps_exec_denied() {
   return 1
 }
 
+# Linux fast route for fm_proc_info: read pid $1's comm, args, and ppid
+# straight from /proc (FM_PROC_ROOT_OVERRIDE replaces /proc, as for the
+# repository's other /proc readers), and report the same fields
+# `ps -o comm=|args=|ppid= -p` prints there. Each such ps call scans every
+# process's stat file (about 0.14 s on a host with 1,500 processes), and
+# the Claude Stop hooks walk ancestries of several pids under a deadline,
+# so ps made the auto-arm lose its race with the turn-end guard.
+# Returns 1 when this route cannot answer (not Linux, unreadable files, a
+# pid that exited mid-read); the caller then asks ps exactly as before.
+_fm_proc_info_linux() {  # <pid>
+  local pid=$1 root line rest comm args element
+  local -a stat_fields argv
+  if [ -z "${_FM_PROC_IS_LINUX+x}" ]; then
+    _FM_PROC_IS_LINUX=0
+    [ "$(uname -s 2>/dev/null)" != Linux ] || _FM_PROC_IS_LINUX=1
+  fi
+  [ "$_FM_PROC_IS_LINUX" = 1 ] || return 1
+  root=${FM_PROC_ROOT_OVERRIDE:-/proc}
+  case $pid in '' | *[!0-9]*) return 1 ;; esac
+  IFS= read -r line < "$root/$pid/stat" 2>/dev/null || return 1
+  IFS= read -r comm < "$root/$pid/comm" 2>/dev/null || return 1
+  [ -r "$root/$pid/cmdline" ] || return 1
+  # comm may contain spaces and parentheses, so field 4 (ppid) is read
+  # after the LAST ") ", as _fm_proc_starttime_to in bin/fm-wake-lib.sh does.
+  case $line in *") "*) ;; *) return 1 ;; esac
+  rest=${line##*") "}
+  IFS=' ' read -r -a stat_fields <<< "$rest"
+  case ${stat_fields[1]:-} in '' | *[!0-9]*) return 1 ;; esac
+  argv=()
+  while IFS= read -r -d '' element || [ -n "$element" ]; do
+    argv+=("$element")
+  done < "$root/$pid/cmdline" 2>/dev/null || return 1
+  while [ "${#argv[@]}" -gt 0 ] && [ -z "${argv[${#argv[@]} - 1]}" ]; do
+    unset 'argv[${#argv[@]} - 1]'
+  done
+  if [ "${#argv[@]}" -gt 0 ]; then
+    args="${argv[*]}"
+  else
+    # A kernel thread or zombie has no cmdline; ps prints "[comm]".
+    args="[$comm]"
+  fi
+  # ps prints control characters as '?'.
+  comm=${comm//[[:cntrl:]]/?}
+  args=${args//[[:cntrl:]]/?}
+  FM_PROC_COMM=$comm FM_PROC_ARGS=$args FM_PROC_PPID=${stat_fields[1]}
+}
+
 # Read the identity fields of pid $1 into FM_PROC_COMM, FM_PROC_ARGS, and
 # FM_PROC_PPID.
 #
-# ps stays primary everywhere it runs: while it executes, its output is
-# used verbatim, so behavior is byte-identical to every session that ever
-# worked. Only a ps that cannot execute at all - bash exits 126 for a
+# On Linux the fields come from /proc (_fm_proc_info_linux above) whenever
+# it can read them. Everywhere else, and whenever that route cannot answer,
+# ps is asked and its output used verbatim. Only a ps that cannot execute at all - bash exits 126 for a
 # refused exec, 127 for a missing binary - routes one read to the OS provider.
 # Status 1 is platform-specific: Linux/macOS mean ps ran and named nothing;
 # on Cygwin-family hosts it means ps refused the unsupported -o option and the
@@ -488,6 +535,7 @@ _fm_ps_exec_denied() {
 fm_proc_info() {  # <pid>
   local pid=$1 rc=0 out comm args ppid
   FM_PROC_COMM='' FM_PROC_ARGS='' FM_PROC_PPID=''
+  _fm_proc_info_linux "$pid" && return 0
   out=$(ps -o comm= -p "$pid" 2>/dev/null) || rc=$?
   case $rc in
     0) ;;
