@@ -2314,34 +2314,32 @@ status_open_decisions_cursor_offset() {  # <status-file>
 # unreadable cursor state fails the scan. Symlinks and unreadable status files
 # print nothing.
 status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
-  local f=$1 captured_end=${2:-} cf offset size actual_size chunk_file line rc=0
+  local f=$1 captured_end=${2:-} offset size actual_size chunk line
   [ -L "$f" ] && return 0
   [ -e "$f" ] || return 0
   [ -f "$f" ] && [ -r "$f" ] || return 1
-  cf=$(_fm_open_decisions_cursor_path "$f")
-  chunk_file=$(_fm_status_span_scratch "$f") || return 1
-  offset=$(status_presentation_cursor_offset "$f") || { rm -f "$chunk_file"; return 1; }
-  case "$offset" in ''|*[!0-9]*) rm -f "$chunk_file"; return 1 ;; esac
-  actual_size=$(_fm_status_file_size "$f") || { rm -f "$chunk_file"; return 1; }
+  offset=$(status_presentation_cursor_offset "$f") || return 1
+  case "$offset" in ''|*[!0-9]*) return 1 ;; esac
+  actual_size=$(_fm_status_file_size "$f") || return 1
   actual_size=${actual_size//[[:space:]]/}
-  case "$actual_size" in ''|*[!0-9]*) rm -f "$chunk_file"; return 1 ;; esac
+  case "$actual_size" in ''|*[!0-9]*) return 1 ;; esac
   if [ -n "$captured_end" ]; then
-    case "$captured_end" in ''|*[!0-9]*) rm -f "$chunk_file"; return 1 ;; esac
-    [ "$captured_end" -le "$actual_size" ] || { rm -f "$chunk_file"; return 1; }
+    case "$captured_end" in ''|*[!0-9]*) return 1 ;; esac
+    [ "$captured_end" -le "$actual_size" ] || return 1
     size=$captured_end
   else
     size=$actual_size
   fi
-  [ "$offset" -lt "$size" ] || { rm -f "$chunk_file"; return 0; }
-  _fm_status_read_span "$f" "$offset" "$((size - offset))" > "$chunk_file" 2>/dev/null \
-    || { rm -f "$chunk_file"; return 1; }
+  [ "$offset" -lt "$size" ] || return 0
+  chunk=$(_fm_status_read_span "$f" "$offset" "$((size - offset))" 2>/dev/null) || return 1
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      *[![:space:]]*) printf '%s\n' "$line" || { rc=1; break; } ;;
+      *[![:space:]]*) printf '%s\n' "$line" || return 1 ;;
     esac
-  done < "$chunk_file"
-  rm -f "$chunk_file"
-  return "$rc"
+  done <<EOF
+$chunk
+EOF
+  return 0
 }
 
 # 0 when a status line is an informational `note:` or a reserved-key
