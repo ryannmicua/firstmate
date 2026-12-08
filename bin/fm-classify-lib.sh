@@ -1047,12 +1047,7 @@ EOF
       fi
       _fm_decision_drop "$open" "$key" open
       [ -n "$open" ] && open="${open}"$'\n'
-      open="${open}${key}"$'\t'"${verb}"$'\t'"${note}"
-      if [ "${6:-}" = at ]; then
-        epoch=$(status_line_at_epoch "$line") || epoch=''
-        open="${open}"$'\t'"${epoch}"
-      fi
-      open="${open}"$'\n'
+      open="${open}${key}"$'\t'"${verb}"$'\t'"${note}"$'\n'
       ;;
     close)
       _fm_decision_drop "$open" "$key" open
@@ -1077,15 +1072,14 @@ EOF
 # subprocess read, which exists for that function's much narrower payload-driven
 # path resolution rather than this directory-local glob.
 status_open_decisions() {  # <status-file> [<kind>]
-  local f=$1 kind=${2:-} line resolve held verb i n=0 open='' done_rc at=${3:-} epoch
+  local f=$1 kind=${2:-} line resolve held verb i n=0 open=''
   local _FM_FOLD_ACTION _FM_FOLD_KEY _FM_FOLD_VERB _FM_FOLD_NOTE
   # The open set lives in two parallel arrays indexed in opening order, so each
   # transition costs one in-memory key scan instead of rewriting the text set.
   # The names are the lib's own so ShellCheck, which follows this sourced file,
   # does not retype a same-named string in a caller.
   local -a __fm_sod_keys=() __fm_sod_recs=()
-  [ -e "$f" ] || [ -L "$f" ] || return 0
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 1
+  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
   kind=$(_fm_status_kind "$f" "$kind")
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
@@ -1107,32 +1101,15 @@ status_open_decisions() {  # <status-file> [<kind>]
         if [ "$_FM_FOLD_ACTION" = open ]; then
           __fm_sod_keys[n]=$_FM_FOLD_KEY
           __fm_sod_recs[n]="$_FM_FOLD_KEY"$'\t'"$_FM_FOLD_VERB"$'\t'"$_FM_FOLD_NOTE"
-          if [ "$at" = at ]; then
-            epoch=$(status_line_at_epoch "$line") || epoch=''
-            __fm_sod_recs[n]+=$'\t'"$epoch"
-          fi
           n=$((n + 1))
         fi
         ;;
     esac
   done < "$f"
-  done_rc=$?
-  [ "$done_rc" -eq 0 ] || return 1
   for i in ${__fm_sod_recs[@]+"${!__fm_sod_recs[@]}"}; do
     open=${open:+$open$'\n'}${__fm_sod_recs[i]}
   done
   printf '%s' "$open"
-}
-
-# status_open_decisions plus the opening line's `[at=<epoch>]` stamp: prints one
-# "<key>\t<verb>\t<summary>\t<epoch>" line per still-open decision, with an empty
-# epoch when the opening line carries no well-formed stamp. The open set and its
-# order are exactly status_open_decisions's, because every line goes through the
-# same _fm_decision_fold_line rule; this only records when each surviving record
-# was last opened. It is a separate function so the three-column fold every other
-# consumer uses, and the incremental fold's persisted open set, keep their shape.
-status_open_decisions_at() {  # <status-file> [<kind>]
-  status_open_decisions "$1" "${2:-}" at
 }
 
 # Resolve the log's current declaration at one boundary for crew-state consumers.
@@ -1277,14 +1254,14 @@ EOF
 # tag cannot be a transition, because the fold's own declaration guard rejects it.
 status_key_closing_verb() {  # <status-file> <key>
   local f=$1 want=$2 line resolve held open='' was verb='' kind event candidates
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 1
+  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
   [ -n "$want" ] || return 0
   kind=$(_fm_status_kind "$f")
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   held=${FM_CLASSIFY_CAPTAIN_HELD_VERB:-$FM_CLASSIFY_CAPTAIN_HELD_VERB_DEFAULT}
   candidates=$(grep -E \
     "^[[:space:]]*(needs-decision|blocked|done|failed|$resolve|$held)[[:space:]:[]" \
-    "$f") || [ "$?" -eq 1 ] || return 1
+    "$f") || [ "$?" -eq 1 ] || candidates=$(cat "$f")
   while IFS= read -r line || [ -n "$line" ]; do
     status_line_verb "$line" event
     case "$event:$kind" in
@@ -1350,11 +1327,10 @@ scan_open_decisions() {  # <state>
   local state=$1 f task open line exclude
   exclude=$(status_scan_parent_channel_exclude "$state")
   for f in "$state"/*.status; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ -e "$f" ] || continue
     [ "$f" = "$exclude" ] && continue
-    [ -L "$f" ] && continue
     task=$(basename "$f"); task="${task%.status}"
-    open=$(status_open_decisions "$f") || return 1
+    open=$(status_open_decisions "$f") || continue
     [ -n "$open" ] || continue
     while IFS= read -r line; do
       [ -n "$line" ] || continue
@@ -1696,10 +1672,9 @@ status_presentation_snapshot() {  # <state>
   local state=$1 f task size ident exclude
   exclude=$(status_scan_parent_channel_exclude "$state")
   for f in "$state"/*.status; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
+    [ -e "$f" ] || continue
     [ "$f" = "$exclude" ] && continue
-    [ -L "$f" ] && continue
-    [ -f "$f" ] && [ -r "$f" ] || return 1
+    [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     task=$(basename "$f"); task="${task%.status}"
     size=$(_fm_status_file_size "$f") || return 1
     size=${size//[[:space:]]/}
@@ -1723,7 +1698,7 @@ FM_STATUS_SNAPSHOT_EVENT_MTIME=
 FM_STATUS_SNAPSHOT_EVENT_ENDPOINT=
 # shellcheck disable=SC2034 # Output globals are consumed by sourcing drain scripts.
 status_snapshot_latest_event() {  # <status-file> <captured-endpoint> <captured-identity>
-  local f=$1 endpoint=$2 expected_ident=$3 limit=65536 start length chunk record line event_endpoint
+  local f=$1 endpoint=$2 expected_ident=$3 limit=65536 start length scratch record line event_endpoint
   local before_mtime after_mtime before_size after_size before_ident after_ident skip_first=0
   FM_STATUS_SNAPSHOT_EVENT_LINE=
   FM_STATUS_SNAPSHOT_EVENT_MTIME=
@@ -1745,24 +1720,24 @@ status_snapshot_latest_event() {  # <status-file> <captured-endpoint> <captured-
     start=0
   fi
   length=$((endpoint - start))
-  chunk=$(_fm_status_read_span "$f" "$start" "$length" 2>/dev/null && printf '\001') || return 1
-  chunk=${chunk%$'\001'}
-  record=$(printf '%s' "$chunk" | LC_ALL=C perl -e '
-    my ($start, $skip_first) = @ARGV;
-    local $/;
-    my $data = <STDIN> // "";
+  scratch="$(_fm_status_span_scratch "$f").latest"
+  _fm_status_read_span "$f" "$start" "$length" > "$scratch" 2>/dev/null \
+    || { rm -f "$scratch"; return 1; }
+  if record=$(LC_ALL=C perl -e '
+    my ($path, $start, $skip_first) = @ARGV;
+    open my $file, "<", $path or exit 1;
+    binmode $file;
+    scalar(<$file>) if $skip_first;
     my ($latest, $end);
-    my $offset = $start;
-    for my $line (split /(?<=\n)/, $data) {
-      $offset += length($line);
-      if ($skip_first) { $skip_first = 0; next; }
+    while (defined(my $line = <$file>)) {
       next unless $line =~ /[^\s]/;
       $line =~ s/[\r\n]+\z//;
-      ($latest, $end) = ($line, $offset);
+      ($latest, $end) = ($line, $start + tell($file));
     }
     exit 1 unless defined $end;
     print "$end\t$latest";
-  ' "$start" "$skip_first") || return 1
+  ' "$scratch" "$start" "$skip_first"); then :; else rm -f "$scratch"; return 1; fi
+  rm -f "$scratch"
   event_endpoint=${record%%$'\t'*}
   line=${record#*$'\t'}
   case "$event_endpoint" in ''|*[!0-9]*) return 1 ;; esac
@@ -2324,10 +2299,13 @@ status_open_decisions_cursor_offset() {  # <status-file>
 # Print every non-blank status line whose bytes begin at or after the persisted
 # presentation offset. Does not write the cursor. A missing manifest row or
 # changed status identity reads the current file from offset 0; malformed or
-# unreadable cursor state, symlinks, and unreadable status files fail the scan.
+# unreadable cursor state fails the scan. Symlinks and unreadable status files
+# print nothing.
 status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
-  local f=$1 captured_end=${2:-} offset size actual_size chunk line
-  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 1
+  local f=$1 captured_end=${2:-} cf offset size actual_size chunk_file line rc=0
+  [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 0
+  cf=$(_fm_open_decisions_cursor_path "$f")
+  chunk_file="$cf.unread.$$"
   offset=$(status_presentation_cursor_offset "$f") || return 1
   case "$offset" in ''|*[!0-9]*) return 1 ;; esac
   actual_size=$(_fm_status_file_size "$f") || return 1
@@ -2341,15 +2319,15 @@ status_new_lines_since_cursor() {  # <status-file> [<captured-end-offset>]
     size=$actual_size
   fi
   [ "$offset" -lt "$size" ] || return 0
-  chunk=$(_fm_status_read_span "$f" "$offset" "$((size - offset))" 2>/dev/null) || return 1
+  _fm_status_read_span "$f" "$offset" "$((size - offset))" > "$chunk_file" 2>/dev/null \
+    || { rm -f "$chunk_file"; return 1; }
   while IFS= read -r line || [ -n "$line" ]; do
     case "$line" in
-      *[![:space:]]*) printf '%s\n' "$line" || return 1 ;;
+      *[![:space:]]*) printf '%s\n' "$line" || { rc=1; break; } ;;
     esac
-  done <<EOF
-$chunk
-EOF
-  return 0
+  done < "$chunk_file"
+  rm -f "$chunk_file"
+  return "$rc"
 }
 
 # 0 when a status line is an informational `note:` or a reserved-key
@@ -2389,7 +2367,6 @@ scan_unread_surface_lines() {  # <state>
   for f in "$state"/*.status; do
     [ -e "$f" ] || continue
     [ "$f" = "$exclude" ] && continue
-    [ -L "$f" ] && continue
     task=$(basename "$f"); task="${task%.status}"
     lines=$(status_new_lines_since_cursor "$f") || return 1
     [ -n "$lines" ] || continue

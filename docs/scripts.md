@@ -17,7 +17,6 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-fleet-snapshot.sh`   | Print structured fleet snapshot JSON and refresh only its parent-side remote-ledger cache (schema `fm-fleet-snapshot.v1`) |
 | `fm-home-summary-refresh.sh` | Atomically publish this home's structured summary ledger                         |
 | `fm-fleet-ledger.sh`     | Append the opt-in fleet activity ledger's records ([contract](fleet-ledger.md))      |
-| `fm-attention.sh`        | Print the decisions waiting on the captain, this session's activity, and the in-flight items as JSON ([contract](fleet-ledger.md#open-decisions-for-outside-readers)) |
 | `fm-fleet-view.sh`       | Render the fleet snapshot as a human Markdown view                                   |
 | `fm-bearings-snapshot.sh` | Project the bounded remote-ledger fleet snapshot to compact TOON; `--include-prs` adds live GitHub enrichment |
 | `fm-bearings-board.sh`   | Build and arm the stable interactive `/bearings lavish` fleet board                  |
@@ -90,13 +89,11 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `backends/cmux.sh`       | Experimental cmux session-provider adapter                                           |
 | `backends/paseo.sh`      | Experimental Paseo session-provider adapter                                          |
 | `backends/rex.sh`        | Experimental Rex session-provider adapter                                            |
-| `backends/paseo-agent.sh` | Experimental Paseo agent backend adapter (`paseo-agent`) owning the agent and worktree |
 | `backends/t3code.sh`     | Experimental T3 Code adapter driving the agent session through `fm-t3-mcp.mjs`       |
 | `backends/tern.sh`       | Experimental tern session-provider adapter                                           |
 | `fm-config-push.sh`      | Push declared inherited local material to live local or remote secondmates and send the placement-specific config reread when changed |
 | `fm-project-mode.sh`     | Resolve a project's registered delivery posture, forge binding, PR-text binding, or ship-branch prefix from `data/projects.md` for fleet sync, home seeding, and the forge and PR-text agreements a ship spawn or scout promotion applies |
 | `fm-forge-detect.sh`     | Propose a clone's forge binding from its origin remote for project-add intake, never recording it |
-| [`fm-paseo-project.sh`](../bin/fm-paseo-project.sh) | Register a Paseo project for a Firstmate project, optionally only when Paseo is selected |
 | [`fm-merge-local.sh`](../bin/fm-merge-local.sh) | Fast-forward a `local-only` project's local default branch to the approved recorded commit |
 | `fm-review-diff.sh`      | Review a crewmate branch or resolved PR head against the authoritative base          |
 | `fm-marker-lib.sh`       | Compatibility entry point for the from-firstmate carrier owned by `fm-operational-input.sh` |
@@ -205,7 +202,6 @@ The shared no-mistakes gate lifecycle boundary is summarized in [architecture.md
 | `fm-gh-bot-check.sh`     | GitHub bot notification intake, assignment, replies, and merge-identity eligibility ([configuration and authority rules](configuration.md#github-identities-configgithub-identity-configgithub-bot); exact commands in the script's header and help) |
 | `fm-agentmail-lib.sh`    | Shared AgentMail access: config and key-file loading, owner addresses and repository routes, and one authenticated call with the key only on curl's stdin config |
 | `fm-agentmail-check.sh`  | Standing AgentMail poll that captures inbound mail as inbox notes; activation, trust rules, and note format are owned by [configuration](configuration.md#agentmail-inbox-configagentmail-configagentmailkey) |
-| `fm-agentmail-daily.sh`  | Send the daily Quarterdeck HTML email with plain-text alternative to the repository owner route, with a home-wide daily limit and result log ([configuration](configuration.md#sending)) |
 | `fm-agentmail-send.sh`   | Send one email, or a thread reply, from the AgentMail inbox to configured owner addresses, with `--repo` choosing the recipient by repository owner; any other recipient needs a per-send `--allow-recipient` |
 | `fm-voice-relay.py`      | Hold the spoken conversation on this host, answer from the records, and hand real work to `fm-inbox.sh` ([voice-relay.md](voice-relay.md)) |
 | `fm-voice-client.py`     | The laptop end of the spoken interface: capture, playback, and turn timing over SSH; audio devices unverified |

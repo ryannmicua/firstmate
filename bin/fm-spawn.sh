@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Spawn a direct report: a crewmate in a treehouse, Orca, or Paseo agent worktree, or a
+# Spawn a direct report: a crewmate in a treehouse or Orca worktree, or a
 # secondmate in its isolated firstmate home.
 # Usage: fm-spawn.sh <task-id> <project-dir> --mode <no-mistakes|direct-PR|local-only> --yolo <on|off> [--branch-prefix <prefix>] [--base-branch <branch>] [--closes <issue>] [--upstream-consent <host>/<owner>/<repo>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
 #        fm-spawn.sh <task-id> <project-dir> --scout [--base-branch <branch>] [--harness <name>|harness|launch-command] [--model <name>] [--effort <level>] [--dispatch-override <reason>] [--hermes-profile <name>] [--account <entry>] [--backend <name>] [--herdr-resume-lock-wait]
@@ -98,11 +98,11 @@
 #   its own step, because a backend's `missing` also covers an endpoint that is
 #   merely unreachable from here - and it is only available on HERDR, which must
 #   still read the recorded pane as gone once that session's server is running
-#   again. A tmux `missing` always refuses on ordinary relaunch: a task record
-#   carries no socket identity for its endpoint, so no read here can tell a
-#   destroyed window from one on a tmux server this process cannot address.
-#   An endpoint that turns out to have survived refuses too. The worktree is
-#   reused untouched either way; a rebind is a recovery, never a teardown. Only a crewmate or scout rebinds: a
+#   again. A tmux `missing` always refuses: a task record carries no socket
+#   identity for its endpoint, so no read here can tell a destroyed window from
+#   one on a tmux server this process cannot address. An endpoint that turns out
+#   to have survived refuses too. The worktree is reused untouched either way; a
+#   rebind is a recovery, never a teardown. Only a crewmate or scout rebinds: a
 #   secondmate whose endpoint is gone is respawned by its own owner
 #   (`--secondmate`, driven by the session-start liveness sweep).
 #   Every fresh ship/scout launch and replacement explicitly enters the recorded
@@ -156,9 +156,7 @@
 #   codex-app is not a known backend yet; docs/codex-app-backend.md owns that
 #   blocked backend contract. Default tmux spawns do not write backend= to meta;
 #   absent backend= means tmux. Orca, cmux, paseo, tern, and hc do not support
-#   --secondmate spawns. The explicit-only paseo-agent adapter owns the task
-#   worktree and agent, so its spawns do not run treehouse get, and it refuses
-#   --secondmate too.
+#   --secondmate spawns.
 #   A rex crewmate or scout opens one tab in the Rex session the launching
 #   firstmate runs in when it runs directly inside Rex, otherwise in its home's
 #   own Rex session; a --secondmate launch opens its tab in that secondmate
@@ -441,9 +439,6 @@
 #   Names are read once per spawn; unless the Orca source below applies, values
 #   are expanded in the destination pane, not copied from the invoking process
 #   or written into the launch text.
-#   paseo-agent reads allowlisted values from the launching process and passes
-#   them as provider environment arguments; docs/paseo-agent-backend.md owns
-#   their visibility.
 #   Unset names stay unset and empty values stay empty.
 #   The fixed operational floor is HOME PATH USER LOGNAME SHELL TERM COLORTERM
 #   LANG LC_ALL LC_CTYPE TMPDIR TMP TEMP GOTMPDIR, plus backend identity/routing:
@@ -1828,7 +1823,7 @@ spawn_orca_reclaim_launch_file() {
 }
 
 spawn_abort_cleanup() {
-  local status=$? paseo_worktree_status='' paseo_cleanup_reason=''
+  local status=$?
   if [ "$RELAUNCH_REPLACEMENT_PENDING" = 1 ] &&
     [ "$SPAWN_META_PUBLISH_STARTED" = 1 ] &&
     [ -n "$SPAWN_META_TMP" ] &&
@@ -1913,29 +1908,6 @@ spawn_abort_cleanup() {
         fi
       fi
     fi
-  fi
-  if [ "${PASEO_DIRECT:-0}" = 1 ]; then
-    PASEO_DIRECT=0
-    if ! fm_backend_paseo_agent_stop_status_proof "${PASEO_AGENT_ID:-}" >/dev/null 2>&1; then
-      paseo_cleanup_reason="Paseo agent stop could not be confirmed"
-    elif [ -z "${WT:-}" ] || [ ! -d "$WT" ]; then
-      paseo_cleanup_reason="worktree path is unavailable"
-    elif ! paseo_worktree_status=$(git -C "$WT" status --porcelain --untracked-files=all --ignored 2>/dev/null); then
-      paseo_cleanup_reason="worktree status could not be inspected"
-    elif [ -n "$paseo_worktree_status" ]; then
-      paseo_cleanup_reason="worktree contains uncommitted, untracked, or ignored files"
-    elif ! fm_backend_paseo_agent_kill "${PASEO_AGENT_ID:-}" "${PASEO_WORKSPACE_ID:-}" >/dev/null 2>&1; then
-      paseo_cleanup_reason="Paseo agent or workspace archiving could not be confirmed"
-    fi
-    if [ -n "$paseo_cleanup_reason" ]; then
-      printf 'error: Paseo cleanup incomplete for agent %s and workspace %s after aborted spawn: %s; manually reconcile worktree %s\n' \
-        "${PASEO_AGENT_ID:-unknown}" "${PASEO_WORKSPACE_ID:-unknown}" \
-        "$paseo_cleanup_reason" "${WT:-unknown}" >&2
-    fi
-  fi
-  if [ -n "${PASEO_LEGACY_ENV_FILE:-}" ] &&
-    [ ! -e "$STATE/$ID.meta" ] && [ ! -L "$STATE/$ID.meta" ]; then
-    rm -f -- "$PASEO_LEGACY_ENV_FILE" 2>/dev/null || true
   fi
   # Nothing has run in a leased slot or secondmate home until T3 accepts the
   # launch turn, so an abort before that, including one after T3 refused the
@@ -2469,11 +2441,6 @@ if [ "$RELAUNCH" -eq 0 ]; then
   fi
   fm_backend_validate_spawn "$BACKEND" || exit 1
   fm_backend_source "$BACKEND" || exit 1
-  if [ "$BACKEND" = paseo-agent ] && [ "$KIND" != secondmate ] &&
-    { [ -e "$CONFIG/github-identity" ] || [ -L "$CONFIG/github-identity" ]; }; then
-    echo "error: backend=paseo-agent does not apply config/github-identity; use a backend that applies the identity or remove config/github-identity" >&2
-    exit 1
-  fi
   if [ "$KIND" = secondmate ] && ! fm_backend_capable "$BACKEND" secondmate; then
     echo "error: backend=$BACKEND does not support --secondmate spawns yet" >&2
     exit 1
@@ -2481,14 +2448,6 @@ if [ "$RELAUNCH" -eq 0 ]; then
   fm_backend_runtime_check "$BACKEND" || exit 1
   if [ "$BACKEND" = rex ]; then
     fm_backend_rex_local_server_ensure || exit 1
-  fi
-  if [ "$BACKEND" = paseo-agent ] && [ "$KIND" = secondmate ]; then
-    echo "error: backend=paseo-agent does not support --secondmate spawns yet" >&2
-    exit 1
-  fi
-  if [ "$BACKEND" = paseo-agent ] && [ "$BASE_BRANCH_SET" -eq 1 ]; then
-    echo "error: backend=paseo-agent creates its task worktree from the project's default branch and cannot honor --base-branch yet" >&2
-    exit 1
   fi
   if [ "$BACKEND" = orca ]; then
     ORCA_LAUNCH_ENV_ENABLED=$(fm_config_source_present "$CONFIG/launch-env-tmux-session") || exit 1
@@ -2513,9 +2472,6 @@ if [ "$RELAUNCH" -eq 0 ]; then
     elif [ -n "$LAUNCH_ENV_NAMES" ]; then
       echo "warning: backend=orca resolves config/launch-env-allowlist names from the Orca terminal's own environment, not this home's; set config/launch-env-tmux-session to take them from a scoped tmux session" >&2
     fi
-  fi
-  if [ "$BACKEND" = paseo-agent ]; then
-    fm_backend_paseo_agent_runtime_check || exit 1
   fi
 fi
 SPAWN_TASK_LOCK="$STATE/.spawn-$ID.lock"
@@ -2565,20 +2521,14 @@ if [ "$RELAUNCH" -eq 1 ]; then
   RELAUNCH_TARGET=$FM_BACKEND_VALIDATED_TARGET
   fm_backend_validate_spawn "$BACKEND" || exit 1
   fm_backend_source "$BACKEND" || exit 1
-  if [ "$BACKEND" = paseo-agent ] && [ "$KIND" != secondmate ] &&
-    { [ -e "$CONFIG/github-identity" ] || [ -L "$CONFIG/github-identity" ]; }; then
-    echo "error: backend=paseo-agent does not apply config/github-identity; use a backend that applies the identity or remove config/github-identity" >&2
-    exit 1
-  fi
   # A relaunch must PROVE the previous agent is gone before it launches another
   # one into the same endpoint, and only a backend with a recovery-grade
   # classifier can (its state-verified answer in bin/fm-backend.sh's
-  # capability table); paseo-agent proves it through its native terminal
-  # status below instead.
-  if [ "$BACKEND" != paseo-agent ] && ! fm_control_backend_state_verified "$BACKEND"; then
+  # capability table).
+  fm_control_backend_state_verified "$BACKEND" || {
     echo "error: backend '$BACKEND' has no recovery-grade agent-state classifier, so a relaunch cannot prove the previous agent exited; refusing rather than risking two agents in one endpoint" >&2
     exit 1
-  fi
+  }
   # The same table refuses a backend that cannot host a REPLACEMENT at all:
   # a T3 thread keeps its conversation, so a turn or a provider change on it
   # continues the same agent instead of launching a new one.
@@ -2621,16 +2571,8 @@ if [ "$RELAUNCH" -eq 1 ]; then
   # owns that vocabulary). The proof itself lives in one place for the whole
   # control plane - fm_control_endpoint_absence_verdict - so `exit` and
   # `relaunch` cannot reach two different answers about one endpoint.
-  if [ "$BACKEND" = paseo-agent ]; then
-    fm_backend_paseo_agent_terminal_proof "$RELAUNCH_TARGET" || {
-      echo "error: Paseo agent task $ID's native status does not prove a closed or archived agent; refusing to launch another agent into its workspace" >&2
-      exit 1
-    }
-    RELAUNCH_STATE=dead
-  else
-    RELAUNCH_STATE=$(fm_backend_agent_state "$BACKEND" "$RELAUNCH_TARGET")
-  fi
-  if [ "$BACKEND" != paseo-agent ] && fm_control_absence_recheck_applies "$BACKEND" "$RELAUNCH_STATE"; then
+  RELAUNCH_STATE=$(fm_backend_agent_state "$BACKEND" "$RELAUNCH_TARGET")
+  if fm_control_absence_recheck_applies "$BACKEND" "$RELAUNCH_STATE"; then
     RELAUNCH_ABSENCE=$(fm_control_endpoint_absence_verdict "$BACKEND" "$RELAUNCH_TARGET" "$RELAUNCH_META")
     case "${RELAUNCH_ABSENCE%%$'\t'*}" in
       gone) RELAUNCH_STATE=missing ;;
@@ -2651,13 +2593,6 @@ if [ "$RELAUNCH" -eq 1 ]; then
       ;;
   esac
   RELAUNCH_PRIOR_HARNESS=$(fm_meta_get "$RELAUNCH_META" harness)
-  if [ "$BACKEND" = paseo-agent ]; then
-    PASEO_WORKSPACE_ID=$(fm_meta_get "$RELAUNCH_META" paseo_workspace_id)
-    [ -n "$PASEO_WORKSPACE_ID" ] || {
-      echo "error: Paseo task $ID has no recorded workspace; refusing to relaunch without its isolated worktree owner" >&2
-      exit 1
-    }
-  fi
   RELAUNCH_PRIOR_CLAUDE_SESSION=$(fm_meta_get "$RELAUNCH_META" claude_session_id)
   KIND=$(fm_meta_get "$RELAUNCH_META" kind)
   [ -n "$KIND" ] || KIND=ship
@@ -4450,13 +4385,13 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ]; then
   SPAWN_PROJECT_CAPACITY_ANY=$FM_PROJECT_CAPACITY_ANY
 fi
 if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
-  { { [ "$BACKEND" != orca ] && [ "$BACKEND" != paseo-agent ]; } || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; then
+  { [ "$BACKEND" != orca ] || [ -n "$SPAWN_PROJECT_CAPACITY_ANY" ]; }; then
   SPAWN_TREEHOUSE_PROJECT_LOCK=$(fm_treehouse_project_lock_path "$PROJ_ABS") || {
     echo "error: could not resolve the shared Treehouse project lock for $PROJ_ABS" >&2
     exit 1
   }
   if ! fm_lock_try_acquire "$SPAWN_TREEHOUSE_PROJECT_LOCK"; then
-    if [ "$BACKEND" = orca ] || [ "$BACKEND" = paseo-agent ]; then
+    if [ "$BACKEND" = orca ]; then
       echo "error: another spawn or cleanup holds the shared project lock for $PROJ_ABS; refusing to race its capacity admission" >&2
     else
       echo "error: another Treehouse slot allocation or return is in progress for $PROJ_ABS; refusing to race it" >&2
@@ -4465,7 +4400,7 @@ if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] &&
   fi
   SPAWN_TREEHOUSE_PROJECT_LOCK_HELD=1
 fi
-if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] && [ "$BACKEND" != paseo-agent ]; then
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   SPAWN_TREEHOUSE_ROOT=$(fm_treehouse_spawn_root "$FM_HOME") || {
     echo "error: could not resolve which Treehouse pool this home's clone of $PROJ_ABS uses" >&2
     exit 1
@@ -4777,96 +4712,6 @@ fi
 
 BRIEF_DIR_REAL=$(cd "$(dirname "$BRIEF")" && pwd -P)
 BRIEF_REAL="$BRIEF_DIR_REAL/$(basename "$BRIEF")"
-
-# paseo-agent is a worktree-owning backend, so its public run command replaces the
-# treehouse/session setup and the shell launch-delivery path below. The adapter
-# returns the exact agent, workspace, and worktree identities that are later
-# persisted in this task's record.
-PASEO_DIRECT=0
-PASEO_AGENT_ID=
-if [ "$RELAUNCH" -ne 1 ] || [ "$BACKEND" != paseo-agent ]; then
-  PASEO_WORKSPACE_ID=
-fi
-PASEO_LEGACY_ENV_FILE=
-PASEO_ENV_ARGS=()
-if [ "$BACKEND" = paseo-agent ]; then
-  STATE_REAL=$(cd "$STATE" && pwd -P) || {
-    echo "error: could not resolve state directory $STATE" >&2
-    exit 1
-  }
-  # Keep abort cleanup for environment files produced by earlier Paseo launches.
-  PASEO_LEGACY_ENV_FILE="$STATE/$ID.paseo-env"
-  if command -v shasum >/dev/null 2>&1; then
-    PASEO_HOME_TAG=$(printf '%s' "$FM_HOME" | shasum -a 256 | cut -c1-12)
-  else
-    PASEO_HOME_TAG=$(printf '%s' "$FM_HOME" | sha256sum | cut -c1-12)
-  fi
-  GIT_HOOKS_DIR="$STATE_REAL/$ID.git-hooks"
-  PASEO_GIT_HOOKS_DIR=
-  if [ "$KEEP_AI_TRAILERS" = 0 ]; then PASEO_GIT_HOOKS_DIR=$GIT_HOOKS_DIR; fi
-  PASEO_BRANCH=
-  if [ "$KIND" = ship ]; then PASEO_BRANCH=$BRANCH; fi
-  PASEO_ENV_ARGS=(
-    "FM_TASK_ID=$ID"
-    "FIRSTMATE_HOME=$FM_HOME"
-    "FIRSTMATE_STATE=$STATE"
-    "FM_TURNEND=$STATE/$ID.turn-ended"
-    "GOTMPDIR=/tmp/fm-$ID/gotmp"
-    "COMPACT_ADVISER_DISABLE=1"
-  )
-  if [ "$LAUNCH_ENV_ENABLED" = 1 ]; then
-    for paseo_env_name in $LAUNCH_ENV_NAMES; do
-      [ "$paseo_env_name" = PASEO_AGENT_ID ] && continue
-      case "$paseo_env_name" in
-        FM_TASK_INBOX) continue ;;
-        LAVISH_AXI_HOST) [ "$LAVISH_AXI_HOST_CONFIG_PRESENT" != 1 ] || continue ;;
-        GIT_CONFIG_COUNT|GIT_CONFIG_KEY_0|GIT_CONFIG_VALUE_0)
-          [ "$KEEP_AI_TRAILERS" != 0 ] || continue
-          ;;
-      esac
-      paseo_env_value=${!paseo_env_name-}
-      [ "${!paseo_env_name+x}" = x ] || continue
-      case "$paseo_env_value" in
-        *$'\n'*|*$'\r'*)
-          echo "error: Paseo launch environment value for $paseo_env_name contains a line break" >&2
-          exit 1
-          ;;
-      esac
-      PASEO_ENV_ARGS+=("$paseo_env_name=$paseo_env_value")
-    done
-  fi
-  PASEO_ENV_ARGS+=("FM_TASK_INBOX=$STATE_REAL/$ID.inbox")
-  if [ "$LAVISH_AXI_HOST_CONFIG_PRESENT" = 1 ]; then
-    PASEO_ENV_ARGS+=("LAVISH_AXI_HOST=$LAVISH_AXI_HOST")
-  fi
-  if [ "$KEEP_AI_TRAILERS" = 0 ]; then
-    PASEO_ENV_ARGS+=(
-      "GIT_CONFIG_COUNT=1"
-      "GIT_CONFIG_KEY_0=core.hooksPath"
-      "GIT_CONFIG_VALUE_0=$GIT_HOOKS_DIR"
-    )
-  fi
-  case "$HARNESS" in
-    claude*)
-      PASEO_ENV_ARGS+=("CLAUDE_CODE_ENABLE_PROMPT_SUGGESTION=false" "CLAUDE_CODE_SEND_FEEDBACK=0")
-      [ -n "${CLAUDE_CONFIG_DIR:-}" ] && PASEO_ENV_ARGS+=("CLAUDE_CONFIG_DIR=$CLAUDE_CONFIG_DIR")
-      ;;
-    opencode*) PASEO_ENV_ARGS+=("OPENCODE_CONFIG_CONTENT={\"permission\":{\"*\":\"allow\"}}") ;;
-  esac
-  PASEO_RESULT=$(fm_backend_paseo_agent_create_task "$ID" "$PROJ_ABS" "$BRIEF_REAL" "$HARNESS" "${MODEL:-}" "${EFFORT:-}" "$PASEO_HOME_TAG" "$PASEO_BRANCH" "$PASEO_WORKSPACE_ID" "${RELAUNCH_WT:-}" "$PASEO_GIT_HOOKS_DIR" "${PASEO_ENV_ARGS[@]}") || exit 1
-  IFS=$'\t' read -r PASEO_AGENT_ID PASEO_WORKSPACE_ID WT <<EOF
-$PASEO_RESULT
-EOF
-  [ -n "$PASEO_AGENT_ID" ] && [ -n "$PASEO_WORKSPACE_ID" ] && [ -n "$WT" ] || {
-    echo "error: Paseo returned incomplete task identities for $ID" >&2
-    exit 1
-  }
-  T=$PASEO_AGENT_ID
-  WT_TARGET=$T
-  PASEO_DIRECT=1
-  TASK_TMP="/tmp/fm-$ID"
-  (umask 077 && mkdir -p "$TASK_TMP/gotmp") || exit 1
-fi
 
 # PROJ_ABS can still carry a symlinked path component (e.g. macOS's /tmp ->
 # /private/tmp) when it came from the ship/scout branch's logical `pwd` above.
@@ -5261,9 +5106,7 @@ if [ -e "$STATE/$ID.backlog-close" ] || [ -L "$STATE/$ID.backlog-close" ]; then
 fi
 
 W="fm-$ID"
-if [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = paseo-agent ]; then
-  :
-elif [ "$RELAUNCH" -eq 1 ]; then
+if [ "$RELAUNCH" -eq 1 ]; then
   # A secondmate's home already resolved WT above through the same validation a
   # fresh secondmate spawn uses; every other kind takes the recorded worktree.
   # Either way the worktree is REUSED, never re-created: its branch, commits and
@@ -6373,11 +6216,7 @@ polytoken_spawn_fail() {  # <detail>
   rovo_endpoint_cleanup
 }
 
-if [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = paseo-agent ]; then
-  # Paseo agent has no terminal pane whose cwd can be polled; the adapter validated
-  # the recorded workspace and worktree before relaunching its agent.
-  validate_spawn_worktree "Paseo agent relaunch" "$T"
-elif [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = orca ]; then
+if [ "$RELAUNCH" -eq 1 ] && [ "$BACKEND" = orca ]; then
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
 elif [ "$RELAUNCH" -eq 1 ]; then
   # No worktree is acquired: the recorded one is reused as-is. What must be
@@ -6412,7 +6251,7 @@ elif [ "$RELAUNCH" -eq 1 ]; then
     fi
   fi
   [ "$KIND" = secondmate ] || validate_spawn_worktree "relaunch" "$T"
-elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] && [ "$BACKEND" != paseo-agent ]; then
+elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ]; then
   # A t3code slot was leased and validated in its target branch above.
   if [ "$BACKEND" = t3code ]; then
     :
@@ -6509,22 +6348,14 @@ elif [ "$KIND" != secondmate ] && [ "$BACKEND" != orca ] && [ "$BACKEND" != pase
     SPAWN_SLOT_CLAIMED=1
   fi
 fi
-if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != t3code ] && [ "$BACKEND" != paseo-agent ]; then
+if [ "$RELAUNCH" -eq 0 ] && [ "$KIND" != secondmate ] && [ "$BACKEND" != t3code ]; then
   freshen_spawn_worktree_base "$WT" "$BASE_BRANCH" "$PROJ_ABS" "$MODE" || exit 1
 fi
-
-# The paseo-agent backend skips the shell-endpoint launch below, where the
-# OpenCode version probe runs, so the task record reads empty defaults for it.
-OPENCODE_BIN=
-OPENCODE_VERSION=
-OPENCODE_MAJOR=1
-if [ "$BACKEND" != paseo-agent ]; then
 
 # Re-assert the durable task copy after either treehouse acquisition or endpoint
 # adoption. This also updates Herdr's restored pane shell before any harness is
 # started, so a later host restart inherits the task worktree rather than the
-# tab's original project directory. Paseo has no shell endpoint; its adapter
-# owns the worktree it created.
+# tab's original project directory.
 spawn_enter_recorded_worktree
 spawn_assert_agent_worktree
 
@@ -7615,8 +7446,6 @@ if { [ "$KIND" = ship ] || [ "$KIND" = scout ]; } && { [ -e "$CONFIG/github-iden
   fi
 fi
 
-fi
-
 # Delivery posture recorded in meta so fm-teardown's safety check and the
 # validate/merge stages can branch on it. A ship task carries the explicit
 # per-task decision validated above; a secondmate's posture is fixed; a scout
@@ -7681,7 +7510,7 @@ SPAWN_META_PATH=$SPAWN_META_TMP
 preserve_relaunch_meta() {
   awk -F= '
     BEGIN {
-      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version account account_provider omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_agent_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
+      split("window endpoint_task_id worktree project harness hermes_profile hermes_home kind mode yolo branch tasktmp base_branch upstream_consent closes forge backup_remote backup_prefix model effort opencode_version account account_provider omp_profile busy_gen spawn_gen approval_mode traceparent backend herdr_session herdr_workspace_id herdr_tab_id herdr_pane_id zellij_session zellij_tab_id zellij_pane_id orca_worktree_id terminal cmux_workspace_id cmux_surface_id paseo_terminal_id paseo_workspace_id rex_server rex_session_id rex_window_id rex_block_id t3_thread_id t3_project_id tern_session_id tern_tab_id tern_block_id hc_session hc_terminal home projects control_relaunch_tx polytoken_session polytoken_port polytoken_credential claude_session_id", keys, " ")
       for (i in keys) owned[keys[i]] = 1
     }
     !($1 in owned)
@@ -7761,10 +7590,6 @@ preserve_relaunch_meta() {
   if [ "$BACKEND" = paseo ]; then
     echo "paseo_terminal_id=$FM_PASEO_TASK_TERMINAL_ID"
     echo "paseo_workspace_id=$FM_PASEO_TASK_WORKSPACE_ID"
-  fi
-  if [ "$BACKEND" = paseo-agent ]; then
-    echo "paseo_agent_id=$PASEO_AGENT_ID"
-    echo "paseo_workspace_id=$PASEO_WORKSPACE_ID"
   fi
   if [ "$BACKEND" = rex ]; then
     echo "rex_server=$FM_REX_TASK_SERVER"
@@ -7892,7 +7717,6 @@ fi
 "$SCRIPT_DIR/fm-home-summary-refresh.sh" --best-effort || true
 [ "$BACKEND" = orca ] && ORCA_ABORT_CLEANUP=0
 
-if [ "$BACKEND" != paseo-agent ]; then
 sq_brief=$(shell_quote "$BRIEF")
 sq_turnend=$(shell_quote "$TURNEND")
 sq_piext=$(shell_quote "$STATE/$ID.pi-ext.ts")
@@ -8615,7 +8439,6 @@ if [ "$KIND" = secondmate ] && [ "${FM_SKIP_SECONDMATE_INHERIT:-0}" != 1 ]; then
     fi
   fi
 fi
-fi
 
 # This is the commit point: all endpoint and harness delivery that can reject
 # the spawn has succeeded. Re-read and transition while holding the same
@@ -8660,15 +8483,10 @@ if [ "$SPAWN_BACKLOG_COMMIT_STATUS" -ne 0 ]; then
     echo "error: task $ID was republished but its backlog item could not be moved to In flight ($FM_BACKLOG_TRANSITION_ERROR); fix the backlog and re-run the relaunch" >&2
   fi
 fi
+trap - HUP INT TERM
 if [ "$SPAWN_BACKLOG_COMMIT_STATUS" -ne 0 ]; then
-  trap - HUP INT TERM
   exit "$SPAWN_BACKLOG_COMMIT_STATUS"
 fi
-# The provider-owned endpoint is now durable: metadata publication and the
-# backlog transition both succeeded. A deferred signal must not let the EXIT
-# cleanup path archive that committed worker/workspace pair.
-PASEO_DIRECT=0
-trap - HUP INT TERM
 if [ -n "$SPAWN_DEFERRED_SIGNAL" ]; then
   case "$SPAWN_DEFERRED_SIGNAL" in
   HUP) SPAWN_DEFERRED_SIGNAL_STATUS=129 ;;

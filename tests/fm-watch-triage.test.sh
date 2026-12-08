@@ -4064,45 +4064,6 @@ if [ -n "${FM_TEST_ONLY:-}" ]; then
   exit 0
 fi
 
-test_paseo_failed_capture_skips_stale_hash() {
-  local dir state fakebin log pid
-  dir=$(make_case paseo-log-capture-failure)
-  state="$dir/state"
-  fakebin="$dir/fakebin"
-  log="$dir/paseo.log"
-  mkdir -p "$dir/project" "$dir/worktree"
-  cat > "$state/paseo-watch.meta" <<EOF
-window=agent-test
-endpoint_task_id=paseo-watch
-worktree=$dir/worktree
-project=$dir/project
-harness=opencode
-kind=ship
-backend=paseo-agent
-paseo_agent_id=agent-test
-paseo_workspace_id=wks-test
-spawn_gen=s1
-EOF
-  cat > "$fakebin/paseo" <<'SH'
-#!/usr/bin/env bash
-printf '%s\n' "$*" >> "$FM_PASEO_LOG"
-case "$*" in
-  'logs agent-test --tail 40') exit 1 ;;
-  'ls -a -g --json') printf '%s\n' '[]' ;;
-esac
-exit 0
-SH
-  chmod +x "$fakebin/paseo"
-  : > "$log"
-  export FM_PASEO_LOG="$log"
-  watch_bg "$state" "$fakebin" "$dir/watch.out"
-  pid=$!
-  wait_poll_cycle "$state" "$pid" 300 || { reap "$pid"; fail "Paseo watcher did not complete a poll cycle after logs failed"; }
-  reap "$pid"
-  [ ! -e "$state/.hash-agent-test" ] || fail "failed Paseo timeline capture incorrectly created a pane hash"
-  pass "failed Paseo timeline capture skips hash-based stale detection"
-}
-
 fm_test_run \
   test_colliding_endpoints_keep_independent_stale_history \
   test_long_endpoint_keeps_stale_history \
@@ -4207,5 +4168,5 @@ fm_test_run \
   test_parked_gate_wake_without_a_status_log_still_wakes \
   test_parked_gate_wake_skips_an_existing_symlinked_status \
   test_parked_human_gate_with_a_decision_record_does_not_wake \
-  test_parked_gate_wake_skips_running_crewmate_owed_and_scout \
-  test_paseo_failed_capture_skips_stale_hash
+  test_parked_gate_wake_skips_running_crewmate_owed_and_scout
+

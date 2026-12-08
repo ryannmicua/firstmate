@@ -332,7 +332,7 @@ Both recorded runtime identities now classify the exact `pi-launcher` foreground
 Backend applicability was reviewed across every spawn adapter.
 Tmux needs the exact `pi-launcher`, `pi-signed`, `pi`, and `Pi` process identities for recovery-grade liveness.
 Herdr uses native registered-agent state and needs no process-name branch.
-Zellij and Paseo have no verified recovery-grade agent process probe, while Orca, cmux, and tern do not support secondmate spawns, so those backends retain their existing generic ordinary-launch semantics without a new secondmate liveness matcher.
+Zellij has no verified recovery-grade agent process probe, while Orca, cmux, and tern do not support secondmate spawns, so those backends retain their existing generic ordinary-launch semantics without a new secondmate liveness matcher.
 
 The current classifier matrix and its refresh guard are recorded in [Composer classification matrix](#composer-classification-matrix), with portable shape coverage in `tests/fm-composer-lib.test.sh` and `tests/fm-composer-ghost.test.sh`.
 Kimi pointer delivery and OpenCode busy-queue behavior remain pinned by `tests/fm-kimi-harness.test.sh`, `tests/fm-tmux-submit-busy.test.sh`, and `tests/fm-composer-lib.test.sh`.
@@ -2428,40 +2428,6 @@ Without `tmux -u`, tmux's non-UTF-8 client output sanitized a multiline UTF-8 va
 `show-environment -t =<session>` reported the automatically populated `SSH_AUTH_SOCK`, which the snapshot excludes because only allowlisted names are read.
 A name present only in the server-global environment, or only as text inside another value, was refused.
 The fake-Orca cases execute the real staged launch file under synthetic personal credentials and cover refusal before allocation, file privacy and deletion, deletion-failure refusal that keeps the interactive pane with and without errexit, reclaiming a launch file the pane never ran while the terminal stays open, reclaiming it when HUP, INT or TERM interrupts the spawn after the file is published but before the launch command is sent, during the consume wait, or between text delivery and Enter, a pane that wins the deadline unlink race, and the missing-source warning.
-
-## Paseo agent
-
-Paseo live validation ran on 2026-09-28 with CLI 0.9.2 connected to daemon 0.9.1.
-The check used the task-authorized throwaway `paseo-live-test` checkout and registered that one source path as a Paseo project.
-Two Codex tasks launched through the adapter under that project each returned agent, workspace, and worktree identities.
-The workspace listing reported `project=paseo-live-test` and `isolation=worktree` for both, while workspace IDs, worktree paths, and Git branch names were pairwise distinct.
-Both created agents and workspaces were archived through Paseo, the active workspace listing for the throwaway project was empty afterward, and the checkout remained on `main` with a clean status.
-An existing-workspace response can print `Using workspace <id>` without a `workspaceId` JSON field; the spawn integration suite pins that response and proves relaunch publishes the replacement agent while retaining the validated workspace and worktree identities.
-The focused regression commands and repository checks ran through Codex 0.157.1 with model `gpt-6-luna`.
-
-```sh
-paseo --version
-paseo daemon status
-paseo project ls --json
-paseo workspace ls --json
-bash tests/fm-backend-paseo-agent.test.sh
-bash tests/fm-spawn-paseo-agent-env.test.sh
-bin/fm-lint.sh
-bin/fm-doc-audience-check.sh
-```
-
-For each live task, the adapter used the following CLI shape with a distinct task slug, branch, workspace, and label:
-
-```sh
-paseo workspace create --isolation worktree --path "$PROJECT_PATH" --project "$PROJECT_ID" --mode branch-off --new-branch "$TASK_SLUG" --base "$BASE_REF" --worktree-slug "$TASK_SLUG" --json
-env -u PASEO_AGENT_ID -u PASEO_WORKSPACE_ID paseo run --background --workspace "$WORKSPACE_ID" --provider codex --model gpt-6-luna --label "fm-task=$TASK_ID" --label "fm-home=liveprobe" --title "fm-liveprobe-$TASK_ID" --json "$PROMPT"
-```
-
-The live assertions printed `PASS task A workspace is worktree-isolated in project paseo-live-test`, `PASS task B workspace is worktree-isolated in project paseo-live-test`, and `PASS two distinct workspaces, worktree paths, and branches`.
-Observed CLI version and daemon status were `0.9.2`, `daemonVersion: 0.9.1`, and `connectedDaemon: reachable`.
-The adapter suite covers project-path matching, project and workspace refusal, isolated branch/worktree creation, provider refusal, native busy status, unverified liveness, unsupported-key refusal, and agent-before-workspace archival.
-The spawn suite covers launch environment forwarding, identity publication from a `Using workspace` response without `workspaceId`, relaunch identity retention, terminal proof, and safe abort cleanup.
-Current adapter regressions also cover refusing a reused workspace whose branch differs from the task record and identifying the retained workspace and worktree when trailer-hook installation fails (`tests/fm-backend-paseo-agent.test.sh`).
 
 ## cmux
 

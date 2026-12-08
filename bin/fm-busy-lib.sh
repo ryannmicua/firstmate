@@ -1142,13 +1142,6 @@ fm_busy_launch_prompt_parked() {  # <harness>
 fm_busy_classify() {  # <backend> <target> <harness> <id> <state-dir> [tail40] [rendered]
   local backend=$1 target=$2 harness=$3 id=$4 state=$5 tail40=${6-} tail_source=${7-}
   local out rc r_state r_source native log
-  if [ "$backend" = paseo-agent ] && command -v fm_backend_busy_state >/dev/null 2>&1; then
-    native=$(fm_backend_busy_state "$backend" "$target" 2>/dev/null || true)
-    case "$native" in
-      busy) printf 'busy paseo-native'; return 0 ;;
-      idle) printf 'idle paseo-native'; return 0 ;;
-    esac
-  fi
   # t3code first: the T3 server reports the session status for claude and
   # codex alike. Native uncertainty must not fall through to a stale idle
   # record or a harness-specific fallback.

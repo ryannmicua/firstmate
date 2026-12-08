@@ -33,12 +33,9 @@
 #              only after the first press rendered a running turn, and
 #              otherwise reports `cancel=not-running` having sent one press.
 #   exit       Stop the agent, preserving its terminal endpoint, worktree, and
-#              every uncommitted change where the backend can prove that
-#              outcome. Interrupts first when the task reads busy, then submits
-#              the harness's exit command. paseo-agent instead uses native stop/status
-#              proof and falls back to archiving the agent when that proof is
-#              unavailable. Postcondition: the backend's recovery-grade
-#              classifier or paseo-agent's explicit path reports a completed stop.
+#              every uncommitted change. Interrupts first when the task reads
+#              busy, then submits the harness's exit command. Postcondition:
+#              the backend's recovery-grade classifier reports the agent gone.
 #              Already-stopped is success (idempotent). An endpoint that reads
 #              `missing` (or, on Rex, `unreadable`, which is how a stopped Rex
 #              server reads without starting it) is put through the control
@@ -106,9 +103,7 @@
 #              inherits the local copy but none of the conversation; a
 #              secondmate reconciles its own home's records at startup, so its
 #              standing charter is never rewritten.
-#              paseo-agent requires native idle status before reusing its recorded
-#              workspace and never claims worker liveness. Records a durable
-#              checkpoint and that note, exits the old agent,
+#              Records a durable checkpoint and that note, exits the old agent,
 #              then delegates the launch to its single owner,
 #              bin/fm-spawn.sh --relaunch. A failure before publication keeps
 #              the prior durable record in place and reports the concrete
@@ -145,8 +140,6 @@
 #     agent stopped" postcondition cannot be proven. Relaunch also requires
 #     replacement support, which t3code lacks. zellij, orca, cmux, paseo, and tern are
 #     refused rather than reported as successful blind.
-#     paseo-agent instead uses an adapter-owned native stop/status proof and
-#     keeps liveness unverified.
 #   - An ambiguous or unreadable endpoint state refuses; only a positively
 #     classified state acts (a Rex `unreadable` first goes through the absence
 #     proof `exit` describes, and refuses unless that proof settles it).
@@ -228,10 +221,6 @@ EXIT_RETRIES=${FM_CONTROL_EXIT_RETRIES:-3}
 die() {  # <message>
   echo "error: $1" >&2
   exit 1
-}
-
-contains_non_whitespace() {  # <text>
-  [[ "$1" =~ [^[:space:]] ]]
 }
 
 CONTROL_LOCK=
@@ -422,9 +411,6 @@ fm_control_harness_supported "$HARNESS" \
 FM_COMPOSER_HARNESS=$HARNESS
 
 fm_backend_validate "$BACKEND" || exit 1
-if [ "$BACKEND" = paseo-agent ]; then
-  fm_backend_source paseo-agent || exit 1
-fi
 if [ "$BACKEND" = t3code ]; then
   fm_backend_runtime_check t3code || exit 1
 fi
@@ -457,22 +443,6 @@ wait_agent_state() {  # <timeout> <wanted>...
     elapsed=$(awk -v e="$elapsed" -v p="$POLL" 'BEGIN{printf "%.3f", e + p}')
   done
   printf '%s' "$state"
-  return 1
-}
-
-wait_paseo_status() {  # <timeout>
-  local timeout=$1 status elapsed=0
-  while :; do
-    status=$(fm_backend_paseo_agent_status "$T" 2>/dev/null || true)
-    if [ -n "$status" ]; then
-      printf '%s' "$status"
-      return 0
-    fi
-    awk -v e="$elapsed" -v t="$timeout" 'BEGIN{exit !(e < t)}' || break
-    sleep "$POLL"
-    elapsed=$(awk -v e="$elapsed" -v p="$POLL" 'BEGIN{printf "%.3f", e + p}')
-  done
-  printf '%s' "${status:-unknown}"
   return 1
 }
 
@@ -538,22 +508,16 @@ dismiss_interrupt_hazard() {  # <key> <ere>
 # sooner than its press gap; without that proof INTERRUPT_ARMED=no and no
 # further press is sent. Its hazard surface is then closed before returning.
 send_interrupt_keys() {
-  local key repeat clear arm='' hazard='' gap=0 i=0
-  if [ "$BACKEND" = paseo-agent ]; then
-    key=C-c
-    repeat=1
-    clear=
-  else
-    if [ "$HARNESS" = hermes ] && [ "$(fm_backend_composer_state "$BACKEND" "$T")" != empty ]; then
-      die 'Hermes double-Escape clears an unsent draft; interrupt requires a proven empty composer'
-    fi
-    key=$(fm_control_interrupt_key "$HARNESS")
-    repeat=$(fm_control_interrupt_repeat "$HARNESS")
-    clear=$(fm_control_interrupt_clear_key "$HARNESS")
-    arm=$(fm_control_interrupt_arm_signal "$HARNESS")
-    hazard=$(fm_control_interrupt_hazard_signal "$HARNESS")
-    gap=$(fm_control_interrupt_press_gap "$HARNESS")
+  local key repeat clear arm hazard gap i=0
+  if [ "$HARNESS" = hermes ] && [ "$(fm_backend_composer_state "$BACKEND" "$T")" != empty ]; then
+    die 'Hermes double-Escape clears an unsent draft; interrupt requires a proven empty composer'
   fi
+  key=$(fm_control_interrupt_key "$HARNESS")
+  repeat=$(fm_control_interrupt_repeat "$HARNESS")
+  clear=$(fm_control_interrupt_clear_key "$HARNESS")
+  arm=$(fm_control_interrupt_arm_signal "$HARNESS")
+  hazard=$(fm_control_interrupt_hazard_signal "$HARNESS")
+  gap=$(fm_control_interrupt_press_gap "$HARNESS")
   fm_control_backend_supports_key "$BACKEND" "$key" \
     || die "harness $HARNESS interrupts with $key, which the $BACKEND backend cannot deliver; refusing to send a different key"
   [ -z "$clear" ] || fm_control_backend_supports_key "$BACKEND" "$clear" \
@@ -753,22 +717,10 @@ retire_busy_incarnation() {
   fi
 }
 
-# do_exit: stop the running agent, preserving endpoint and worktree where the
-# backend can prove that outcome. paseo-agent may report `archived` after its fallback.
+# do_exit: stop the running agent, preserving endpoint and worktree. Prints
+# `already-stopped`, `endpoint-gone`, or `stopped`.
 do_exit() {
   local state cmd hazard verdict composer_state cancel absence interrupt_result=not-needed dialog
-  if [ "$BACKEND" = paseo-agent ]; then
-    if fm_backend_paseo_agent_stop_status_proof "$T" "$EXIT_WAIT" "$POLL"; then
-      retire_busy_incarnation
-      printf 'stopped'
-    elif fm_backend_paseo_agent_archive_agent "$T"; then
-      retire_busy_incarnation
-      printf 'archived'
-    else
-      die "Paseo could not prove task $ID stopped and its archive fallback failed; retaining the task record"
-    fi
-    return 0
-  fi
   require_state_verified_backend exit
   fm_control_backend_exit_supported "$BACKEND" \
     || die "task $ID runs on the $BACKEND backend, whose T3 Orchestrator V2 tools have no session stop, so 'exit' cannot stop its agent; 'interrupt' ends the running turn and teardown archives the thread"
@@ -1276,11 +1228,9 @@ do_relaunch() {
   local exit_result state note_line
   local -a spawn_args
 
-  if [ "$BACKEND" != paseo-agent ]; then
-    require_state_verified_backend relaunch
-    fm_control_backend_relaunch_supported "$BACKEND" \
-      || die "task $ID runs on the $BACKEND backend, where a thread keeps its conversation and a new turn or provider change continues the same agent, so no fresh replacement can be launched into its endpoint; 'interrupt' ends its turn, and a fresh task needs a teardown and a new dispatch"
-  fi
+  require_state_verified_backend relaunch
+  fm_control_backend_relaunch_supported "$BACKEND" \
+    || die "task $ID runs on the $BACKEND backend, where a thread keeps its conversation and a new turn or provider change continues the same agent, so no fresh replacement can be launched into its endpoint; 'interrupt' ends its turn, and a fresh task needs a teardown and a new dispatch"
   resolve_relaunch_profile
 
   case "$KIND" in
@@ -1288,9 +1238,8 @@ do_relaunch() {
       RELAUNCH_BRIEF="$DATA/$ID/brief.md"
       [ -f "$RELAUNCH_BRIEF" ] \
         || die "task $ID has no instructions at $RELAUNCH_BRIEF; refusing to relaunch a worker with nothing to work from"
-      if [ "$NOTE_SET" != 1 ] || ! contains_non_whitespace "$NOTE"; then
-        die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
-      fi
+      [ "$NOTE_SET" = 1 ] && [ -n "$NOTE" ] \
+        || die "relaunch of a $KIND task requires --note (or --note-file): the replacement worker inherits the local copy but none of the conversation, so it must be told what happened"
       ;;
     secondmate)
       # The charter in the secondmate's own home is its instruction source and
@@ -1322,7 +1271,7 @@ do_relaunch() {
   # The launch owner (fm-spawn --relaunch) clears the previous incarnation's
   # per-task harness wiring before arming the new one, so nothing to do here.
   RELAUNCH_TX="${BASHPID:-$$}.$(date -u +%Y%m%dT%H%M%SZ).$RANDOM"
-  journal_write launching "${CHECKPOINT_LINES[@]}" "$note_line" "relaunch_tx=$RELAUNCH_TX" "exit_result=$exit_result"
+  journal_write launching "${CHECKPOINT_LINES[@]}" "$note_line" "relaunch_tx=$RELAUNCH_TX"
   spawn_args=("$ID" --relaunch --harness "$TARGET_HARNESS")
   [ "$TARGET_MODEL" = default ] || spawn_args+=(--model "$TARGET_MODEL")
   [ "$TARGET_EFFORT" = default ] || spawn_args+=(--effort "$TARGET_EFFORT")
@@ -1330,12 +1279,6 @@ do_relaunch() {
   if FM_CONTROL_RELAUNCH_TX="$RELAUNCH_TX" \
       "$SCRIPT_DIR/fm-spawn.sh" "${spawn_args[@]}" >/dev/null; then
     RELAUNCH_META_PUBLISHED=1
-  else
-    [ "$(fm_meta_get "$META" control_relaunch_tx)" != "$RELAUNCH_TX" ] \
-      || RELAUNCH_META_PUBLISHED=1
-    die "the replacement agent for $ID could not be launched on $TARGET_HARNESS"
-  fi
-  if [ "$RELAUNCH_META_PUBLISHED" = 1 ]; then
     # $T was resolved from the record before the launch. When the recorded
     # endpoint was gone, the launch owner created a fresh one and republished
     # the record pointing at it, so every postcondition below must be read from
@@ -1353,17 +1296,15 @@ do_relaunch() {
     else
       die "the replacement agent for $ID was launched, but task $ID's republished record no longer passes endpoint validation (the refusal above names the row), so this transaction cannot say which endpoint to confirm it on; reconcile $META before any further control action"
     fi
+  else
+    [ "$(fm_meta_get "$META" control_relaunch_tx)" != "$RELAUNCH_TX" ] \
+      || RELAUNCH_META_PUBLISHED=1
+    die "the replacement agent for $ID could not be launched on $TARGET_HARNESS"
   fi
 
-  if [ "$BACKEND" = paseo-agent ]; then
-    state=$(wait_paseo_status "$LAUNCH_WAIT") || {
-      die "the replacement agent for $ID did not expose a native Paseo status within ${LAUNCH_WAIT}s (status '$state')"
-    }
-  else
-    state=$(wait_agent_state "$LAUNCH_WAIT" alive) || {
+  state=$(wait_agent_state "$LAUNCH_WAIT" alive) || {
     die "the replacement agent for $ID did not come up within ${LAUNCH_WAIT}s (endpoint reads '$state')"
-    }
-  fi
+  }
   RELAUNCH_AGENT_CONFIRMED=1
 
   journal_write complete "${CHECKPOINT_LINES[@]}" "$note_line" "exit_result=$exit_result"

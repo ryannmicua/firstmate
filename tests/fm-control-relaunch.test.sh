@@ -145,34 +145,18 @@ case "${1:-}" in
     fi
     [ -f "$D/windows" ] && cat "$D/windows"; exit 0 ;;
   new-session)
+    # Nothing in the relaunch path may ever create a session; recording the
+    # call is how a refusal test proves that.
     shift
     ses=
-    name=
     while [ $# -gt 0 ]; do
       case "$1" in
         -s) ses=${2:-}; shift 2 ;;
-        -n) name=${2:-}; shift 2 ;;
         *) shift ;;
       esac
     done
     printf '%s\n' "$ses" >> "$D/created-sessions"
-    printf '%s\n' "$name" > "$D/windows"
-    printf '%s' "$ses" > "$D/session-name"
-    printf 'zsh' > "$D/command"
-    printf '@99\n'
     exit 0 ;;
-  has-session)
-    ses=
-    while [ $# -gt 0 ]; do
-      case "$1" in
-        -t) ses=${2:-}; shift 2 ;;
-        *) shift ;;
-      esac
-    done
-    if [ -f "$D/created-sessions" ] && grep -Fxq "$ses" "$D/created-sessions"; then
-      exit 0
-    fi
-    exit 1 ;;
   new-window)
     # Model the one thing an endpoint re-creation depends on: the window now
     # appears in the session inventory, so the very next agent-state read stops
@@ -806,38 +790,6 @@ test_relaunch_requires_a_note_for_a_ship_task() {
   [ -z "$(cat "$dir/fake/literal")" ] || fail "a refused relaunch must send nothing"
   [ "$(cat "$dir/fake/command")" = claude ] || fail "a refused relaunch must not stop the agent"
   pass "fm-control relaunch: a ship task refuses without the progress note its replacement needs"
-}
-
-test_relaunch_rejects_whitespace_only_notes() {
-  local dir out rc mode id whitespace before_meta before_brief
-  local -a note_args
-  whitespace=$' \t\n'
-  for mode in note note-file; do
-    id="blank-$mode"
-    dir=$(new_case "blank-note-$mode" "$id")
-    add_ship_task "$dir" "$id" claude
-    before_meta=$(cat "$dir/home/state/$id.meta")
-    before_brief=$(cat "$dir/home/data/$id/brief.md")
-    if [ "$mode" = note ]; then
-      note_args=(--note "$whitespace")
-    else
-      printf '%s' "$whitespace" > "$dir/whitespace-note"
-      note_args=(--note-file "$dir/whitespace-note")
-    fi
-
-    out=$(run_control "$dir" "$id" relaunch "${note_args[@]}"); rc=$?
-    expect_code 1 "$rc" "a ship relaunch with a whitespace-only $mode should refuse"
-    assert_contains "$out" "requires --note" "the refusal should name the missing note"
-    [ "$(cat "$dir/home/state/$id.meta")" = "$before_meta" ] \
-      || fail "a refused whitespace-only $mode relaunch changed task metadata"
-    [ "$(cat "$dir/home/data/$id/brief.md")" = "$before_brief" ] \
-      || fail "a refused whitespace-only $mode relaunch changed task instructions"
-    [ -z "$(cat "$dir/fake/literal")" ] \
-      || fail "a refused whitespace-only $mode relaunch sent lifecycle input"
-    [ "$(cat "$dir/fake/command")" = claude ] \
-      || fail "a refused whitespace-only $mode relaunch stopped the current agent"
-  done
-  pass "fm-control relaunch: whitespace-only --note and --note-file values refuse before mutation"
 }
 
 # --- 2. harness switch -------------------------------------------------------
@@ -3552,7 +3504,6 @@ test_disabled_relaunch_clears_prior_trace_context
 test_relaunch_appends_the_progress_note_to_the_instructions
 test_relaunch_note_inbox_listing_is_safe_on_empty_inbox
 test_relaunch_requires_a_note_for_a_ship_task
-test_relaunch_rejects_whitespace_only_notes
 test_harness_switch_moves_the_record_and_clears_prior_wiring
 test_refused_relaunch_onto_polytoken_keeps_the_project_hook_layer
 test_refused_polytoken_profile_leaves_the_running_agent
