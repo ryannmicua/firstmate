@@ -629,6 +629,7 @@ EOF
 print_branch_outcomes_section() {
   local config rows through captain routine line seq task task_line target i
   local text='' used=0 shown=0 held=0 bytes item_bytes=600 captain_bytes=4000 routine_bytes=2000
+  local state_budget=${FM_OUTCOME_CREW_STATE_TIMEOUT:-20} state_started state_bound state_line
   local routine_lines='' routine_count=0 routine_shown=0
   local -a captain_tasks=() captain_lines=() captain_line_bytes=()
   [ "$ACTOR" = main ] || return 0
@@ -660,6 +661,8 @@ print_branch_outcomes_section() {
   fi
 
   target=0
+  case "$state_budget" in ''|*[!0-9]*|0) state_budget=20 ;; esac
+  state_started=$(date +%s)
   while IFS=$(printf '\t') read -r seq task task_line; do
     case "$seq" in ''|*[!0-9]*) continue ;; esac
     if [ "$held" -gt 0 ]; then
@@ -676,7 +679,21 @@ print_branch_outcomes_section() {
       continue
     fi
     captain_tasks[i]=$task
-    captain_lines[i]=$OUTCOME_LINE
+    if [ "$task" = fleet ]; then
+      state_line=' current: fleet-wide outcome, no task state'
+    else
+      state_bound=$((state_budget - ($(date +%s) - state_started)))
+      if [ "$state_bound" -le 0 ]; then
+        state_line=' current: unavailable (current-state enrichment budget exhausted)'
+      elif state_line=$(fm_run_timed "$state_bound" "$FM_CREW_STATE_BIN" "$task" 2>/dev/null); then
+        state_line=$(printf '%s\n' "$state_line" | sed '/^[[:space:]]*$/d' | head -n 1)
+        [ -n "$state_line" ] || state_line="unavailable ($FM_CREW_STATE_BIN $task did not answer within ${state_bound}s)"
+        state_line=" current: $(printf '%s' "$state_line" | cut -c1-300)"
+      else
+        state_line=" current: unavailable ($FM_CREW_STATE_BIN $task did not answer within ${state_bound}s)"
+      fi
+    fi
+    captain_lines[i]="$OUTCOME_LINE$state_line"
     captain_line_bytes[i]=$OUTCOME_LINE_BYTES
     [ "$i" -lt "$shown" ] || shown=$((shown + 1))
     used=$bytes
@@ -685,7 +702,7 @@ print_branch_outcomes_section() {
 $captain
 ROWS
   if [ "$shown" -gt 0 ]; then
-    text="BRANCH OUTCOMES (captain outcomes the supervision session recorded for you, one line per task, oldest first; each says what was true when it was recorded, so check the task's current state first, including its still-open decisions listed above under OPEN DECISIONS, and sort them into still open and already settled, such as a decision since answered, a PR since merged, or a task since finished - process the still-open ones as firstmate: tell the captain, land or merge what is ready, answer or escalate a decision, or act on a blocker; your reply to the captain covers only those, as if the settled ones had never been listed, and a settled one needs only the acknowledgement):
+    text="BRANCH OUTCOMES (captain outcomes the supervision session recorded for you, one line per task, oldest first; each line is followed by the task's current state from bin/fm-crew-state.sh):
 "
     for line in "${captain_lines[@]}"; do
       text="$text$line
