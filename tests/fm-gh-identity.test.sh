@@ -172,13 +172,13 @@ test_token_refresh_and_gh_wrapper() {
     "[ \"\$GH_TOKEN\" = '$FAKE_TOKEN' ] && echo token-ok" \
     'echo "config=$GH_CONFIG_DIR args=$*"' > "$realbin/gh"
   chmod +x "$realbin/gh"
-  out=$(env FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$FAKEBIN:$realbin:$PATH" gh pr list 2>&1)
+  out=$(env FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$realbin:$FAKEBIN:$CLEAN_PATH" gh pr list 2>&1)
   assert_contains "$out" token-ok "the gh wrapper did not hand the real gh the App token"
   assert_contains "$out" "config=$dir/gh-config args=pr list" "the gh wrapper changed gh's arguments or config"
   # A cached token with under ten minutes left is replaced, not reused.
   printf 'expires=%s\ntoken=%s\n' "$(( $(date +%s) + 300 ))" ghs_NearlyExpired > "$HOME_DIR/state/gh-identity/tokens/4242-acme__widget"
   chmod 0600 "$HOME_DIR/state/gh-identity/tokens/4242-acme__widget"
-  out=$(env FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$FAKEBIN:$realbin:$PATH" gh api user 2>&1)
+  out=$(env FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$realbin:$FAKEBIN:$CLEAN_PATH" gh api user 2>&1)
   assert_contains "$out" token-ok "a nearly expired token was not refreshed"
   calls=$(count_calls "POST /app/installations/777/access_tokens")
   [ "$calls" = 2 ] || fail "expected one fresh mint after expiry, saw $calls mints"
@@ -323,10 +323,10 @@ test_token_identity_prepares_and_answers() {
   printf '%s\n' '#!/usr/bin/env bash' "[ \"\$GH_TOKEN\" = '$USER_TOKEN' ] && echo token-ok" > "$realbin/gh"
   chmod +x "$realbin/gh"
   # The env file captures PATH, so the stand-in gh must precede any real one.
-  env -u GIT_CONFIG_COUNT PATH="$realbin:$FAKEBIN:$PATH" FM_HOME="$HOME_DIR" "$APP" env-file "$dir" "$envf" \
+  env -u GIT_CONFIG_COUNT PATH="$realbin:$FAKEBIN:$CLEAN_PATH" FM_HOME="$HOME_DIR" "$APP" env-file "$dir" "$envf" \
     || fail "env-file failed"
   # shellcheck disable=SC2016 # The child shell expands its own arguments.
-  out=$(env -i HOME="$TMP_ROOT/token" PATH="$realbin:$FAKEBIN:$PATH" GIT_CONFIG_NOSYSTEM=1 \
+  out=$(env -i HOME="$TMP_ROOT/token" PATH="$realbin:$FAKEBIN:$CLEAN_PATH" GIT_CONFIG_NOSYSTEM=1 \
     FM_GH_API_URL=https://api.test.invalid bash -c '. "$1" || exit 9
       printf "protocol=https\nhost=github.com\npath=acme/widget.git\n\n" | git credential fill | sed -n "s/^password=//p"
       gh pr list' _ "$envf" 2>&1)
@@ -364,13 +364,15 @@ test_app_permissions_and_cache_binding() {
   # shellcheck disable=SC2016 # The fake script expands its own environment.
   printf '%s\n' '#!/usr/bin/env bash' 'printf "%s\n" "$GH_TOKEN"' > "$realbin/gh"
   chmod +x "$realbin/gh"
-  out=$(PATH="$FAKEBIN:$realbin:$PATH" app gh "$dir" api user)
+  out=$(env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE HOME="$HOME_DIR/user-home" FM_HOME="$HOME_DIR" \
+    FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$realbin:$FAKEBIN:$CLEAN_PATH" "$APP" gh "$dir" api user)
   [ "$out" = "$FAKE_TOKEN" ] || fail "initial token missing"
   printf '%s\n' 'kind=app' 'app_id=4343' > "$HOME_DIR/config/github-identity"
   printf '%s' '{"id":888,"permissions":{"contents":"write"}}' > "$BODIES/install"
   printf '%s' '{"token":"ghs_SecondAppToken","expires_at":"2099-01-01T00:00:00Z"}' > "$BODIES/token"
   route POST /app/installations/888/access_tokens 201 token
-  out=$(PATH="$FAKEBIN:$realbin:$PATH" app gh "$dir" api user)
+  out=$(env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE HOME="$HOME_DIR/user-home" FM_HOME="$HOME_DIR" \
+    FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$realbin:$FAKEBIN:$CLEAN_PATH" "$APP" gh "$dir" api user)
   [ "$out" = ghs_SecondAppToken ] || fail "switching Apps reused the previous token: $out"
   assert_grep 'POST /app/installations/888/access_tokens' "$LOG/calls" "switching Apps reused the previous installation"
   out=$(printf 'protocol=https\nhost=github.com\npath=acme/widget.git\n\n' | app git-credential "$dir" get)
@@ -393,7 +395,9 @@ test_app_permissions_and_cache_binding() {
       credential fill 2>&1); status=$?
   [ "$status" -ne 0 ] || fail "git fell through to the owner helper"
   assert_not_contains "$out" 'password=owner-secret' "owner helper answered after identity failure"
-  out=$(PATH="$FAKEBIN:$realbin:$PATH" app gh "$dir" api user 2>&1); status=$?
+  out=$(env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE HOME="$HOME_DIR/user-home" FM_HOME="$HOME_DIR" \
+    FM_GH_API_URL=https://api.test.invalid PATH="$dir/bin:$realbin:$FAKEBIN:$CLEAN_PATH" \
+    "$APP" gh "$dir" api user 2>&1); status=$?
   expect_code 1 "$status" "missing identity must refuse gh: $out"
   assert_not_contains "$out" ghs_SecondAppToken "failed wrapper still invoked gh"
   pass "App caches follow App identity, read-only installations refuse, and missing credentials fail closed"
