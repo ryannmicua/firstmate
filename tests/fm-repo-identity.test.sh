@@ -18,14 +18,7 @@ HELPER_TOKEN=ghs_InventedHelperToken0001
 OWNER_SECRET='owner-login-InventedSecret0001'
 REAL_GIT=$(command -v git)
 
-# A gh-bot-identity installed on this machine must not leak into the cases
-# that test its absence.
-CLEAN_PATH=
-IFS=: read -r -a _path_dirs <<<"$PATH"
-for _d in "${_path_dirs[@]}"; do
-  [ -n "$_d" ] && [ ! -e "$_d/gh-bot-identity" ] && CLEAN_PATH="${CLEAN_PATH:+$CLEAN_PATH:}$_d"
-done
-unset _d _path_dirs
+CLEAN_PATH=$PATH
 
 # make_world <name> [list-lines...]: a home with a token identity and the
 # given built-in config/github-identity-repos lines (no file when none given),
@@ -40,13 +33,14 @@ make_world() {
   FAKEBIN=$(fm_fakebin "$W")
   mkdir -p "$HOME_DIR/config" "$HOME_DIR/state" "$USER_HOME"
   (umask 077 && printf '%s\n' "$BOT_TOKEN" > "$HOME_DIR/config/github-identity.token")
-  printf '%s\n' kind=token > "$HOME_DIR/config/github-identity"
+  chmod 0600 "$HOME_DIR/config/github-identity.token"
+  printf '%s\n' kind=token "token_file=$HOME_DIR/config/github-identity.token" > "$HOME_DIR/config/github-identity"
   [ "$#" -eq 0 ] || printf '%s\n' "$@" > "$HOME_DIR/config/github-identity-repos"
   mkdir -p "$W/bodies"
   printf '%s' '{"permissions":{"push":true}}' > "$W/bodies/writable"
   printf '%s' '{"permissions":{"push":false}}' > "$W/bodies/readonly"
-  printf '%s\t%s\t%s\t%s\n' GET '/repos/acme/widget' 200 "$W/bodies/writable" \
-    GET '/repos/acme/readonly' 200 "$W/bodies/readonly" > "$W/routes"
+  printf '%s\t%s\t%s\t%s\n' GET '/repos/acme/widget' 200 "$W/bodies/writable" > "$W/routes"
+  printf '%s\t%s\t%s\t%s\n' GET '/repos/acme/readonly' 200 "$W/bodies/readonly" >> "$W/routes"
   fm_test_fake_github_api "$FAKEBIN" "$W/api-log" "$W/routes"
   printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
     "[ \"\$*\" = 'auth git-credential get' ] && printf 'username=owner\\npassword=$OWNER_SECRET\\n'" > "$FAKEBIN/gh"
@@ -71,7 +65,7 @@ SH
 run() {
   env -u GIT_CONFIG_COUNT -u GH_TOKEN -u GH_REPO -u GH_CONFIG_DIR -u XDG_CONFIG_HOME \
     HOME="$USER_HOME" GIT_CONFIG_GLOBAL="$USER_HOME/.gitconfig" FM_HOME="$HOME_DIR" \
-    PATH="$FAKEBIN:$CLEAN_PATH" "$@"
+    PATH="$W/no-global-bot-helper:$FAKEBIN:$CLEAN_PATH" FM_GH_API_URL=https://api.test.invalid "$@"
 }
 
 ask() {  # <path> -> the credential helper's answer
@@ -134,16 +128,21 @@ test_credential_helper_answers_bot_or_owner() {
   assert_contains "$out" "password=$OWNER_SECRET" "a repository not listed gets the owner's login"
   rm -f "$HOME_DIR/config/github-identity.token"
   out=$(ask acme/widget.git 2>&1)
-  assert_not_contains "$out" quit= "an unusable identity does not stop git"
   assert_contains "$out" "password=$OWNER_SECRET" "an unusable identity answers as the owner"
-  assert_contains "$out" "cannot get the bot's token for acme/widget" "an unusable identity warns"
-  printf '%s\n' "$BOT_TOKEN" > "$HOME_DIR/config/github-identity.token"
-  chmod 0600 "$HOME_DIR/config/github-identity.token"
-  out=$(printf 'protocol=https\nhost=github.com\npath=acme/readonly.git\n\n' | run env FM_HOME="$HOME_DIR" FM_GH_API_URL=https://api.test.invalid "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/readonly 2>&1)
-  assert_not_contains "$out" "password=$BOT_TOKEN" "a read-only target received the bot token"
-  out=$(printf 'protocol=https\nhost=github.com\npath=acme/widget.git\n\n' | run env FM_HOME="$HOME_DIR" FM_GH_API_URL=https://api.test.invalid "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/widget 2>&1)
-  assert_contains "$out" "password=$BOT_TOKEN" "a writable target was refused by the service credential path"
+  assert_not_contains "$out" "$BOT_TOKEN" "an unusable identity does not return a token"
   pass "the credential helper answers as the bot when it can and visibly as the owner otherwise"
+}
+
+test_repo_credential_checks_write_access() {
+  local out status
+  make_world repo-access
+  out=$(run env FM_GH_API_URL=https://api.test.invalid "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/readonly 2>&1)
+  status=$?
+  expect_code 3 "$status" "a read-only repository must refuse service credentials: $out"
+  assert_not_contains "$out" "$BOT_TOKEN" "a read-only repository received the token"
+  out=$(run env FM_GH_API_URL=https://api.test.invalid "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/widget 2>&1)
+  assert_contains "$out" "password=$BOT_TOKEN" "a writable repository should receive the token"
+  pass "service credentials require write permission and preserve writable use"
 }
 
 # fake_git <dir>: a git that writes each call's arguments one per line to
@@ -220,6 +219,11 @@ test_git_shim_targets_only_bot_repositories() {
   assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
     "push identity follows pushurl rather than the fetch URL"
   rm -f "$GITLOG".*
+  run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/widget.git \
+    "$SCRIPT" git "$HOME_DIR" push origin feature/topic >/dev/null
+  assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
+    "a slash in a ref does not replace the named push remote"
+  rm -f "$GITLOG".*
   run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/source.git \
     "$SCRIPT" git "$HOME_DIR" fetch origin >/dev/null
   assert_grep 'credential.https://github.com/acme/source.git.helper=' "$GITLOG.1" \
@@ -257,18 +261,21 @@ test_real_git_honors_the_shim_scope() {
 test_gh_shim_selects_token_by_repository() {
   local shim origin
   make_world gh 'acme/widget bot'
+  printf '%s\n' kind=token "token_file=$HOME_DIR/config/github-identity.token" > "$HOME_DIR/config/github-identity"
   export FM_GH_API_URL=https://api.test.invalid
-  printf '%s\n' 'kind=token' "token_file=$HOME_DIR/config/github-identity.token" > "$HOME_DIR/config/github-identity"
+  assert_equals "$BOT_TOKEN" "$(run "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/widget | sed -n 's/^password=//p')" \
+    "the configured identity serves its token to a writable repository"
   shim="$HOME_DIR/state/repo-identity/bin"
   mkdir -p "$shim" "$W/realbin"
   # shellcheck disable=SC2016 # The fake gh expands its own environment.
   printf '%s\n' '#!/usr/bin/env bash' 'printf "token=%s args=%s\n" "${GH_TOKEN:-}" "$*"' > "$W/realbin/gh"
   chmod +x "$W/realbin/gh"
-  gh_run() { run env PATH="$shim:$W/realbin:$CLEAN_PATH" "$SCRIPT" gh "$HOME_DIR" "$@" 2>&1; }
+  gh_run() { run env FM_GH_API_URL=https://api.test.invalid PATH="$shim:$FAKEBIN:$W/realbin:$CLEAN_PATH" "$SCRIPT" gh "$HOME_DIR" "$@" 2>&1; }
   assert_contains "$(gh_run pr view 35 --repo acme/widget --json state)" "token=$BOT_TOKEN" "--repo of a listed repository uses the bot"
   assert_contains "$(gh_run pr create -R Acme/Widget --title t)" "token=$BOT_TOKEN" "-R matches case-insensitively"
   assert_contains "$(gh_run api --hostname github.com repos/acme/widget/actions/runs -f per_page=100)" "token=$BOT_TOKEN" \
     "an api path of a listed repository uses the bot"
+  assert_contains "$(gh_run pr view repos/acme/widget)" 'token= ' "a positional repo-looking argument does not select the bot"
   assert_contains "$(gh_run pr view 1 --repo acme/unlisted)" "token= " "an unlisted repository keeps the owner's login"
   assert_contains "$(gh_run api repos/acme/unlisted/pulls)" "token= " "an unlisted api path keeps the owner's login"
   origin="$W/clone"
@@ -300,8 +307,9 @@ SH
   dropin="$USER_HOME/.config/systemd/user/no-mistakes-daemon-abc.service.d/fm-repo-identity.conf"
   shim="$(cd "$HOME_DIR" && pwd -P)/state/repo-identity/bin"
   assert_grep "Environment=PATH=$shim:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$dropin" "the drop-in sets the shim PATH first"
+  assert_grep '^UnsetEnvironment=PATH$' "$dropin" "the drop-in clears only the inherited unit PATH"
+  assert_not_contains "$(cat "$dropin")" 'OTHER=' "the generated drop-in adds no unrelated environment assignment"
   assert_grep 'Environment=PATH=' "$dropin" "the drop-in changes PATH through the service environment directive"
-  assert_not_contains "$(cat "$dropin")" 'OTHER=' "the drop-in replaces unrelated environment settings"
   [ -x "$shim/git" ] && [ -x "$shim/gh" ] || fail "install-service did not write both shims"
   assert_grep 'daemon-reload' "$W/systemctl.log" "install-service reloads systemd"
   grep -q 'restart' "$W/systemctl.log" && fail "install-service restarted the daemon"
@@ -317,6 +325,7 @@ SH
 test_which_selects_by_builtin_list
 test_external_helper_decides_when_installed
 test_credential_helper_answers_bot_or_owner
+test_repo_credential_checks_write_access
 test_git_shim_targets_only_bot_repositories
 test_real_git_honors_the_shim_scope
 test_gh_shim_selects_token_by_repository

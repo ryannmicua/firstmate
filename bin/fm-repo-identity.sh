@@ -136,11 +136,14 @@ uses_bot() {
 # helper when installed, otherwise from fm-gh-identity.sh; or warn and return
 # 1 so the caller falls back to the owner.
 bot_token() {
-  local home=$1 slug=$2 helper rc=0 token
+  local home=$1 slug=$2 helper rc=0 token credential
   helper=$(fm_gh_bot_helper "$home/config") || rc=$?
   case "$rc" in
     0) token=$("$helper" token "$slug") || token= ;;
-    1) token=$(FM_HOME="$home" "$IDENTITY" repo-credential "$slug" 2>/dev/null | sed -n 's/^password=//p') || token= ;;
+    1)
+      credential=$(FM_HOME="$home" "$IDENTITY" repo-credential "$slug" 2>/dev/null) || return 1
+      token=$(printf '%s\n' "$credential" | sed -n 's/^password=//p')
+      ;;
     *) token= ;;
   esac
   if ! fm_gh_credential_ok "$token"; then
@@ -216,7 +219,7 @@ git_subcommand() {
 # pull, or ls-remote talks to: its first non-option argument, resolved through
 # the remote's configured URL when it is a remote name, or origin when absent.
 git_remote_url() {
-  local git=$1 sub=$2 seen=0 target=
+  local git=$1 sub=$2 seen=0 target= refspec=0
   local -a global
   shift 2
   global=()
@@ -232,12 +235,15 @@ git_remote_url() {
       -o|--push-option|--receive-pack|--upload-pack|--exec|--depth|--server-option|--refmap|--recurse-submodules-default) shift 2; continue ;;
       --) shift; target=${1:-}; break ;;
       -*) shift; continue ;;
-      *) target=$1; break ;;
+      *)
+        if [ "$refspec" -eq 0 ]; then target=$1; refspec=1; shift; continue; fi
+        break
+        ;;
     esac
   done
   [ -n "$target" ] || target=origin
   case "$target" in
-    *:*|*/*) printf '%s' "$target" ;;
+    *://*|git@*:*) printf '%s' "$target" ;;
     *)
       if [ "$sub" = push ]; then
         "$git" ${global[@]+"${global[@]}"} remote get-url --push "$target" 2>/dev/null
@@ -287,7 +293,8 @@ action_git() {
 
 # gh_slug <args...>: print the owner/repo a gh invocation acts on.
 gh_slug() {
-  local arg repo='' url
+  local arg repo='' url api=0
+  [ "${1:-}" = api ] && { api=1; shift; }
   while [ "$#" -gt 0 ]; do
     arg=$1
     case "$arg" in
@@ -295,6 +302,7 @@ gh_slug() {
       --repo=*) repo=${arg#--repo=} ;;
       -R?*) repo=${arg#-R} ;;
       repos/*/*|/repos/*/*)
+        [ "$api" -eq 1 ] || { shift; continue; }
         if [ -z "$repo" ]; then
           repo=${arg#/}
           repo=${repo#repos/}
@@ -358,7 +366,7 @@ action_install_service() {
   dropin=$(dropin_file "$unit")
   mkdir -p "$(dirname "$dropin")" || die "cannot create $(dirname "$dropin")"
   printf '%s\n' '# Written by fm-repo-identity.sh install-service; remove with uninstall-service.' \
-    '[Service]' "Environment=PATH=$shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" > "$dropin" || die "cannot write $dropin"
+    '[Service]' 'UnsetEnvironment=PATH' "Environment=PATH=$shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" > "$dropin" || die "cannot write $dropin"
   systemctl --user daemon-reload || die "systemctl --user daemon-reload failed"
   fm_gh_bot_helper "$home/config" >/dev/null || rc=$?
   case "$rc" in

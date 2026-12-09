@@ -16,16 +16,6 @@ FAKE_TOKEN=ghs_FakeInstallationToken0001
 USER_TOKEN=ghp_FakeMachineUserToken0001
 OWNER_LOGIN_SECRET='owner-credential-should-never-answer'
 
-# A gh-bot-identity installed on this machine would replace the built-in
-# minting these cases test, so keep its directory off PATH.
-_clean_path=
-IFS=: read -r -a _path_dirs <<<"$PATH"
-for _d in "${_path_dirs[@]}"; do
-  [ -n "$_d" ] && [ ! -e "$_d/gh-bot-identity" ] && _clean_path="${_clean_path:+$_clean_path:}$_d"
-done
-PATH=$_clean_path
-unset _d _path_dirs _clean_path
-
 command -v openssl >/dev/null 2>&1 || { echo "skip: openssl not installed"; exit 0; }
 command -v jq >/dev/null 2>&1 || { echo "skip: jq not installed"; exit 0; }
 
@@ -61,7 +51,7 @@ route() {  # <method> <glob> <status> <body-name>
 
 app() {
   env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE HOME="$HOME_DIR/user-home" FM_HOME="$HOME_DIR" \
-    FM_GH_API_URL=https://api.test.invalid PATH="$FAKEBIN:$PATH" "$APP" "$@"
+    FM_GH_API_URL=https://api.test.invalid PATH="$FAKEBIN:$TMP_ROOT/no-global-bot-helper:$PATH" "$APP" "$@"
 }
 
 count_calls() {  # <exact call line>
