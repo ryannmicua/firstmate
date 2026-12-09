@@ -344,7 +344,7 @@ dropin_file() {
 }
 
 action_install_service() {
-  local home unit shims path entry kept='' dropin name rc=0
+  local home unit shims dropin name rc=0
   home=$(resolve_home "${FM_HOME:-$SCRIPT_DIR/..}") || die "cannot resolve FM_HOME"
   unit=$(service_unit "${1:-}") || exit 1
   shims=$(shim_dir "$home")
@@ -355,17 +355,10 @@ action_install_service() {
       || die "cannot write $shims/$name"
     chmod 0755 "$shims/$name" || die "cannot make $shims/$name executable"
   done
-  path=$(systemctl --user show -p Environment --value "$unit" 2>/dev/null | tr ' ' '\n' | sed -n 's/^PATH=//p' | tail -n 1)
-  [ -n "$path" ] || path=$PATH
-  local IFS=:
-  for entry in $path; do
-    [ "$entry" = "$shims" ] || kept="${kept:+$kept:}$entry"
-  done
-  unset IFS
   dropin=$(dropin_file "$unit")
   mkdir -p "$(dirname "$dropin")" || die "cannot create $(dirname "$dropin")"
   printf '%s\n' '# Written by fm-repo-identity.sh install-service; remove with uninstall-service.' \
-    '[Service]' "Environment=\"PATH=$shims:$kept\"" > "$dropin" || die "cannot write $dropin"
+    '[Service]' "Environment=PATH=$shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" > "$dropin" || die "cannot write $dropin"
   systemctl --user daemon-reload || die "systemctl --user daemon-reload failed"
   fm_gh_bot_helper "$home/config" >/dev/null || rc=$?
   case "$rc" in

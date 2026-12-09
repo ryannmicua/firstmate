@@ -560,10 +560,18 @@ REPO_MODE=0
 # answer_credential <slug>: print a git credential answer for <slug> as the
 # configured identity, or print quit=1 and exit non-zero.
 answer_credential() {
-  local slug=$1 token rc=0
+  local slug=$1 token rc=0 access_rc=0
   fm_gh_slug_ok "$slug" || { printf 'quit=1\n'; die "invalid GitHub repository: $slug"; }
   load_config || { printf 'quit=1\n'; exit 1; }
   cache_dir || { printf "fm-gh-identity: cannot use the private cache under %s\n" "$CACHE" >&2; printf 'quit=1\n'; exit 1; }
+  if [ "$REPO_MODE" -eq 1 ] && [ "$KIND" = token ]; then
+    can_write "$slug" || access_rc=$?
+    if [ "$access_rc" -ne 0 ]; then
+      printf 'quit=1\n'
+      [ "$access_rc" -ne 3 ] || exit 3
+      exit 1
+    fi
+  fi
   token=$(worker_token "$slug") || rc=$?
   if [ "$rc" -ne 0 ]; then
     [ "$rc" -ne 3 ] || printf 'fm-gh-identity: the GitHub App is not installed for %s, so this worker cannot authenticate to it\n' "$slug" >&2

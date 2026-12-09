@@ -299,7 +299,7 @@ make_token_world() {
 }
 
 test_token_identity_prepares_and_answers() {
-  local dir envf out status realbin
+  local dir envf out status realbin cred
   make_token_world token
   dir="$HOME_DIR/state/t7.gh-identity"
   out=$(app prepare-worker "$dir" acme/widget 2>&1)
@@ -313,6 +313,13 @@ test_token_identity_prepares_and_answers() {
   out=$(app prepare-worker "$HOME_DIR/state/t9.gh-identity" acme/missing 2>&1)
   status=$?
   expect_code 3 "$status" "an inaccessible repository must exit 3: $out"
+  out=$(printf 'protocol=https\nhost=github.com\npath=acme/readonly.git\n\n' | app repo-credential acme/readonly 2>&1)
+  status=$?
+  expect_code 3 "$status" "repo-credential must refuse a read-only target: $out"
+  assert_not_contains "$out" "$USER_TOKEN" "repo-credential printed a token for a read-only target"
+  assert_contains "$out" 'quit=1' "repo-credential did not refuse the credential request"
+  out=$(printf 'protocol=https\nhost=github.com\npath=acme/widget.git\n\n' | app repo-credential acme/widget 2>&1)
+  assert_contains "$out" "password=$USER_TOKEN" "repo-credential refused the writable target"
   envf="$TMP_ROOT/token/env.sh"
   realbin="$TMP_ROOT/token/realbin"
   mkdir -p "$realbin"

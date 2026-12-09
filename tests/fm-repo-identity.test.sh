@@ -40,8 +40,14 @@ make_world() {
   FAKEBIN=$(fm_fakebin "$W")
   mkdir -p "$HOME_DIR/config" "$HOME_DIR/state" "$USER_HOME"
   (umask 077 && printf '%s\n' "$BOT_TOKEN" > "$HOME_DIR/config/github-identity.token")
-  printf '%s\n' kind=token "token_file=$HOME_DIR/config/github-identity.token" > "$HOME_DIR/config/github-identity"
+  printf '%s\n' kind=token > "$HOME_DIR/config/github-identity"
   [ "$#" -eq 0 ] || printf '%s\n' "$@" > "$HOME_DIR/config/github-identity-repos"
+  mkdir -p "$W/bodies"
+  printf '%s' '{"permissions":{"push":true}}' > "$W/bodies/writable"
+  printf '%s' '{"permissions":{"push":false}}' > "$W/bodies/readonly"
+  printf '%s\t%s\t%s\t%s\n' GET '/repos/acme/widget' 200 "$W/bodies/writable" \
+    GET '/repos/acme/readonly' 200 "$W/bodies/readonly" > "$W/routes"
+  fm_test_fake_github_api "$FAKEBIN" "$W/api-log" "$W/routes"
   printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
     "[ \"\$*\" = 'auth git-credential get' ] && printf 'username=owner\\npassword=$OWNER_SECRET\\n'" > "$FAKEBIN/gh"
   chmod +x "$FAKEBIN/gh"
@@ -69,7 +75,7 @@ run() {
 }
 
 ask() {  # <path> -> the credential helper's answer
-  printf 'protocol=https\nhost=github.com\npath=%s\n\n' "$1" | run "$SCRIPT" git-credential "$HOME_DIR" get
+  printf 'protocol=https\nhost=github.com\npath=%s\n\n' "$1" | run env FM_GH_API_URL=https://api.test.invalid "$SCRIPT" git-credential "$HOME_DIR" get
 }
 
 test_which_selects_by_builtin_list() {
@@ -131,6 +137,12 @@ test_credential_helper_answers_bot_or_owner() {
   assert_not_contains "$out" quit= "an unusable identity does not stop git"
   assert_contains "$out" "password=$OWNER_SECRET" "an unusable identity answers as the owner"
   assert_contains "$out" "cannot get the bot's token for acme/widget" "an unusable identity warns"
+  printf '%s\n' "$BOT_TOKEN" > "$HOME_DIR/config/github-identity.token"
+  chmod 0600 "$HOME_DIR/config/github-identity.token"
+  out=$(printf 'protocol=https\nhost=github.com\npath=acme/readonly.git\n\n' | run env FM_HOME="$HOME_DIR" FM_GH_API_URL=https://api.test.invalid "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/readonly 2>&1)
+  assert_not_contains "$out" "password=$BOT_TOKEN" "a read-only target received the bot token"
+  out=$(printf 'protocol=https\nhost=github.com\npath=acme/widget.git\n\n' | run env FM_HOME="$HOME_DIR" FM_GH_API_URL=https://api.test.invalid "$ROOT/bin/fm-gh-identity.sh" repo-credential acme/widget 2>&1)
+  assert_contains "$out" "password=$BOT_TOKEN" "a writable target was refused by the service credential path"
   pass "the credential helper answers as the bot when it can and visibly as the owner otherwise"
 }
 
@@ -245,6 +257,8 @@ test_real_git_honors_the_shim_scope() {
 test_gh_shim_selects_token_by_repository() {
   local shim origin
   make_world gh 'acme/widget bot'
+  export FM_GH_API_URL=https://api.test.invalid
+  printf '%s\n' 'kind=token' "token_file=$HOME_DIR/config/github-identity.token" > "$HOME_DIR/config/github-identity"
   shim="$HOME_DIR/state/repo-identity/bin"
   mkdir -p "$shim" "$W/realbin"
   # shellcheck disable=SC2016 # The fake gh expands its own environment.
@@ -278,14 +292,16 @@ test_install_service_writes_dropin_without_restart() {
 printf '%s\n' "\$*" >> "$W/systemctl.log"
 case "\$*" in
   *list-unit-files*) echo 'no-mistakes-daemon-abc.service enabled enabled' ;;
-  *show*) echo 'HOME=/x PATH=/usr/local/bin:/usr/bin' ;;
+  *show*) echo 'Environment="PATH=/opt/tool bin:/usr/local/bin:/usr/bin" OTHER=value' ;;
 esac
 SH
   chmod +x "$FAKEBIN/systemctl"
   out=$(run "$SCRIPT" install-service 2>&1) || fail "install-service failed: $out"
   dropin="$USER_HOME/.config/systemd/user/no-mistakes-daemon-abc.service.d/fm-repo-identity.conf"
   shim="$(cd "$HOME_DIR" && pwd -P)/state/repo-identity/bin"
-  assert_grep "Environment=\"PATH=$shim:/usr/local/bin:/usr/bin\"" "$dropin" "the drop-in puts the shims first"
+  assert_grep "Environment=PATH=$shim:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$dropin" "the drop-in sets the shim PATH first"
+  assert_grep 'Environment=PATH=' "$dropin" "the drop-in changes PATH through the service environment directive"
+  assert_not_contains "$(cat "$dropin")" 'OTHER=' "the drop-in replaces unrelated environment settings"
   [ -x "$shim/git" ] && [ -x "$shim/gh" ] || fail "install-service did not write both shims"
   assert_grep 'daemon-reload' "$W/systemctl.log" "install-service reloads systemd"
   grep -q 'restart' "$W/systemctl.log" && fail "install-service restarted the daemon"
