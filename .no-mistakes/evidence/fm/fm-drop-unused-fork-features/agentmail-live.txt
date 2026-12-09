@@ -1,0 +1,22 @@
+Synthetic local AgentMail endpoint
+intake_rc=0
+
+reply_rc=0
+message_id=reply-1
+thread_id=thread-1
+
+id=1796774994-EGK0Eh
+at=2026-12-09T00:09:54Z
+source=text
+announce_marker=1
+request_id=agentmail-cd56ffe7e75f778f7432856c91cbbcc7
+--
+AgentMail email from Owner <owner@example.test> (the owner) to agent@example.test
+From the owner: an instruction for firstmate.
+Subject: Synthetic hello
+Received: unknown
+Thread: thread-1
+Message: msg-1
+Text:
+Please review the synthetic release note.
+{"path": "/v0/inboxes/agent%40example.test/messages/msg-1/reply", "body": "{\"to\":[\"owner@example.test\"],\"text\":\"Reviewed; synthetic note received.\"}"}

@@ -1,0 +1,5 @@
+removed backend spawn attempt: exit=3
+error: no-mistakes gate agent must not drive the fleet (NO_MISTAKES_GATE set)
+
+removed wake-noise probe attempt: exit=2
+usage: fm-wake-drain.sh [--ack-through SEQUENCE --recovery-generation GENERATION]

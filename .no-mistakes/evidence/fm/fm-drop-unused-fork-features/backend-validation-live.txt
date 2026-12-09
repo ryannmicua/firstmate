@@ -1,0 +1,3 @@
+paseo_exit=0
+paseo-agent_exit=1
+error: unknown backend 'paseo-agent' (known: tmux herdr zellij orca cmux paseo rex t3code tern hc)
