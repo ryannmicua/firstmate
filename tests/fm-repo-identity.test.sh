@@ -162,6 +162,7 @@ case " $* " in
   *" config --get remote.origin.url "*) echo "${FAKE_ORIGIN:-}"; exit 0 ;;
   *" config --get branch.main.pushRemote "*|*" config --get remote.pushDefault "*|*" config --get branch.main.remote "*) exit 1 ;;
   *" remote get-url --push --all "*) printf '%s\n' "${FAKE_PUSH_URLS:-${FAKE_PUSH_ORIGIN:-${FAKE_ORIGIN:-}}}"; exit 0 ;;
+  *" remote get-url --all "*) printf '%s\n' "${FAKE_FETCH_URLS:-${FAKE_ORIGIN:-}}"; exit 0 ;;
   *" remote ") echo origin; exit 0 ;;
   *" symbolic-ref --quiet --short HEAD "*) echo main; exit 0 ;;
 esac
@@ -253,6 +254,26 @@ test_git_shim_targets_only_bot_repositories() {
     "$SCRIPT" git "$HOME_DIR" fetch origin >/dev/null
   assert_grep 'credential.https://github.com/acme/source.git.helper=' "$GITLOG.1" \
     "fetch identity continues to follow the fetch URL"
+  rm -f "$GITLOG".*
+  out=$(run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" \
+    FAKE_FETCH_URLS=$'git@github.com:acme/widget.git\ngit@github.com:acme/source.git' \
+    "$SCRIPT" git "$HOME_DIR" fetch origin 2>&1)
+  assert_no_grep 'credential.' "$GITLOG.1" "different fetch URLs keep owner credentials"
+  assert_contains "$out" 'fetch destinations' "the mismatched fetch destinations are reported"
+  rm -f "$GITLOG".*
+  for spec in \
+    'push --repo git@github.com:acme/widget.git HEAD' \
+    'fetch --repo=acme/widget origin' \
+    'fetch --repo=git@github.com:acme/widget.git origin' \
+    'pull --repo git@github.com:acme/widget.git' \
+    'ls-remote --repo=git@github.com:acme/widget.git'; do
+    # shellcheck disable=SC2086
+    run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/source.git \
+      "$SCRIPT" git "$HOME_DIR" $spec >/dev/null
+    assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
+      "--repo selects the target identity for $spec"
+    rm -f "$GITLOG".*
+  done
   pass "the git shim acts only on bot repositories and retries only a workflow refusal as the owner"
 }
 
@@ -306,6 +327,12 @@ test_gh_shim_selects_token_by_repository() {
     "GH_HOST keeps non-GitHub API credentials with the owner"
   assert_contains "$(gh_run pr view repos/acme/widget)" 'token= ' "a positional repo-looking argument does not select the bot"
   assert_contains "$(gh_run pr view 1 --repo acme/unlisted)" "token= " "an unlisted repository keeps the owner's login"
+  assert_contains "$(gh_run pr view https://github.com/acme/widget/pull/1)" "token=$BOT_TOKEN" \
+    "a GitHub.com PR URL selects its repository"
+  assert_contains "$(gh_run pr view https://GITHUB.COM/acme/widget/pull/1)" "token=$BOT_TOKEN" \
+    "GitHub.com URL host matching ignores case"
+  assert_contains "$(gh_run pr view https://ghe.example/acme/widget/pull/1)" 'token= ' \
+    "an enterprise PR URL keeps owner credentials"
   assert_contains "$(gh_run api repos/acme/unlisted/pulls)" "token= " "an unlisted api path keeps the owner's login"
   origin="$W/clone"
   "$REAL_GIT" init -q "$origin"

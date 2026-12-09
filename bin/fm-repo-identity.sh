@@ -218,7 +218,7 @@ git_subcommand() {
 # git_remote_urls <git> <subcommand> <args...>: print target URLs for a git
 # transport command, resolving a remote name or Git's default remote.
 git_remote_urls() {
-  local git=$1 sub=$2 seen=0 target= remote= branch
+  local git=$1 sub=$2 seen=0 target= explicit_target= remote= branch
   local -a global
   shift 2
   global=()
@@ -231,12 +231,19 @@ git_remote_urls() {
       esac
     fi
     case "$1" in
+      --repo) explicit_target=${2:-}; shift 2; continue ;;
+      --repo=*) explicit_target=${1#--repo=}; shift; continue ;;
       -o|--push-option|--receive-pack|--upload-pack|--exec|--depth|--server-option|--refmap|--recurse-submodules-default) shift 2; continue ;;
-      --) shift; target=${1:-}; break ;;
+      --) shift; [ -n "$target" ] || target=${1:-}; break ;;
       -*) shift; continue ;;
-      *) target=$1; break ;;
+      *) [ -n "$target" ] || target=$1; shift ;;
     esac
   done
+  [ -n "$explicit_target" ] && target=$explicit_target
+  if [ -n "$explicit_target" ] && fm_gh_slug_ok "$explicit_target"; then
+    printf 'https://github.com/%s\n' "$explicit_target"
+    return 0
+  fi
   case "$target" in
     *://*|*@*:* ) printf '%s\n' "$target"; return 0 ;;
   esac
@@ -254,7 +261,7 @@ git_remote_urls() {
   if [ "$sub" = push ]; then
     "$git" ${global[@]+"${global[@]}"} remote get-url --push --all "$remote" 2>/dev/null
   else
-    "$git" ${global[@]+"${global[@]}"} config --get "remote.$remote.url" 2>/dev/null
+    "$git" ${global[@]+"${global[@]}"} remote get-url --all "$remote" 2>/dev/null
   fi
 }
 
@@ -274,7 +281,7 @@ action_git() {
     [ -n "$url" ] || continue
     candidate=$(fm_gh_slug_from_url "$url" 2>/dev/null) || candidate=
     if [ -z "$candidate" ] || { [ -n "$slug" ] && [ "$candidate" != "$slug" ]; }; then
-      if [ "$sub" = push ]; then warn "push destinations for ${url:-remote} differ or are not GitHub URLs; using the owner's login"; fi
+      warn "$sub destinations for ${url:-remote} differ or are not GitHub URLs; using the owner's login"
       slug=
       break
     fi
@@ -306,12 +313,31 @@ action_git() {
 }
 
 # gh_slug <args...>: print the owner/repo a gh invocation acts on.
+gh_url_host() {
+  local value=${1#*://} authority
+  authority=${value%%[/?#]*}
+  [ -n "$authority" ] && [[ "$authority" != *@* ]] && [[ "$authority" != *:* ]] || return 1
+  lower "$authority"
+}
+
 gh_slug() {
-  local arg repo='' url api=0
+  local arg repo='' url api=0 url_repo= url_path url_candidate url_host
   [ "${1:-}" = api ] && { api=1; shift; }
   while [ "$#" -gt 0 ]; do
     arg=$1
     case "$arg" in
+      http://*|https://*)
+        url_host=$(gh_url_host "$arg") || return 1
+        [ "$url_host" = github.com ] || return 1
+        url_path=${arg#*://}
+        url_path=${url_path#*/}
+        url_path=${url_path%%\?*}
+        url_path=${url_path%%\#*}
+        url_candidate=$(printf '%s' "$url_path" | cut -d/ -f1-2)
+        fm_gh_slug_ok "$url_candidate" || return 1
+        if [ -n "$url_repo" ] && [ "$(lower "$url_repo")" != "$(lower "$url_candidate")" ]; then return 1; fi
+        url_repo=$url_candidate
+        ;;
       --repo|-R) repo=${2:-}; shift ;;
       --repo=*) repo=${arg#--repo=} ;;
       -R?*) repo=${arg#-R} ;;
@@ -327,6 +353,7 @@ gh_slug() {
     esac
     shift
   done
+  [ -z "$url_repo" ] || { printf '%s' "$url_repo"; return 0; }
   [ -n "$repo" ] || repo=${GH_REPO:-}
   if [ -n "$repo" ]; then
     case "$repo" in
@@ -341,18 +368,21 @@ gh_slug() {
 }
 
 gh_uses_github() {
-  local arg host=${GH_HOST:-github.com} api=0
+  local arg host
+  host=$(lower "${GH_HOST:-github.com}")
   [ "$host" = github.com ] || return 1
-  [ "${1:-}" = api ] && { api=1; shift; }
-  [ "$api" -eq 1 ] || return 0
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --hostname) host=${2:-}; shift ;;
       --hostname=*) host=${1#--hostname=} ;;
+      http://*|https://*)
+        arg=$(gh_url_host "$1") || return 1
+        [ "$arg" = github.com ] || return 1
+        ;;
     esac
     shift
   done
-  [ "$host" = github.com ]
+  [ "$(lower "$host")" = github.com ]
 }
 
 action_gh() {
