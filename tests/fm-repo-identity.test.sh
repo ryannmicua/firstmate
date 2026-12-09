@@ -237,6 +237,11 @@ test_git_shim_targets_only_bot_repositories() {
   assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
     "a refspec without a remote uses the default push remote"
   rm -f "$GITLOG".*
+  run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/widget.git \
+    "$SCRIPT" git "$HOME_DIR" push '*:refs/heads/topic' >/dev/null
+  assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
+    "a wildcard refspec uses the default push remote"
+  rm -f "$GITLOG".*
   out=$(run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/widget.git \
     FAKE_PUSH_URLS=$'git@github.com:acme/widget.git\ngit@github.com:acme/other.git' \
     "$SCRIPT" git "$HOME_DIR" push origin HEAD 2>&1)
