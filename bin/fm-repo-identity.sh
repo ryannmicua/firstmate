@@ -245,7 +245,7 @@ git_remote_urls() {
     return 0
   fi
   case "$target" in
-    *://*|*@*:* ) printf '%s\n' "$target"; return 0 ;;
+    *://*|*@*:* ) "$git" ${global[@]+"${global[@]}"} ls-remote --get-url "$target" 2>/dev/null; return ;;
   esac
   if [ -n "$target" ] && "$git" ${global[@]+"${global[@]}"} remote 2>/dev/null | grep -Fxq -- "$target"; then
     remote=$target
@@ -312,6 +312,28 @@ action_git() {
   exit "$rc"
 }
 
+# gh_target_url <args...>: print the URL used as a positional repository target.
+gh_target_url() {
+  local command=${1:-} action=${2:-} arg option
+  shift 2 2>/dev/null || true
+  case "$command:$action" in
+    pr:view|pr:checkout|pr:merge|pr:close|pr:reopen|pr:edit|pr:comment|pr:diff|pr:checks|pr:ready|pr:review|issue:view|issue:checkout|issue:close|issue:reopen|issue:edit|issue:comment|issue:develop|repo:view|repo:clone) ;;
+    *) return 1 ;;
+  esac
+  while [ "$#" -gt 0 ]; do
+    arg=$1
+    case "$arg" in
+      --repo|-R|--body|--title|--head|--base|--assignee|--label|--milestone|--project|--json|--jq|--template|--limit|--state|--author)
+        shift 2; continue ;;
+      --*) shift; continue ;;
+      -*) shift; continue ;;
+      http://*|https://*) printf '%s' "$arg"; return 0 ;;
+      *) shift ;;
+    esac
+  done
+  return 1
+}
+
 # gh_slug <args...>: print the owner/repo a gh invocation acts on.
 gh_url_host() {
   local value=${1#*://} authority
@@ -321,23 +343,13 @@ gh_url_host() {
 }
 
 gh_slug() {
-  local arg repo='' url api=0 url_repo= url_path url_candidate url_host
+  local arg repo='' url api=0 target_url url_path url_candidate url_host
+  local -a args
+  args=("$@")
   [ "${1:-}" = api ] && { api=1; shift; }
   while [ "$#" -gt 0 ]; do
     arg=$1
     case "$arg" in
-      http://*|https://*)
-        url_host=$(gh_url_host "$arg") || return 1
-        [ "$url_host" = github.com ] || return 1
-        url_path=${arg#*://}
-        url_path=${url_path#*/}
-        url_path=${url_path%%\?*}
-        url_path=${url_path%%\#*}
-        url_candidate=$(printf '%s' "$url_path" | cut -d/ -f1-2)
-        fm_gh_slug_ok "$url_candidate" || return 1
-        if [ -n "$url_repo" ] && [ "$(lower "$url_repo")" != "$(lower "$url_candidate")" ]; then return 1; fi
-        url_repo=$url_candidate
-        ;;
       --repo|-R) repo=${2:-}; shift ;;
       --repo=*) repo=${arg#--repo=} ;;
       -R?*) repo=${arg#-R} ;;
@@ -353,7 +365,6 @@ gh_slug() {
     esac
     shift
   done
-  [ -z "$url_repo" ] || { printf '%s' "$url_repo"; return 0; }
   [ -n "$repo" ] || repo=${GH_REPO:-}
   if [ -n "$repo" ]; then
     case "$repo" in
@@ -363,34 +374,50 @@ gh_slug() {
     fm_gh_slug_ok "$repo" && printf '%s' "$repo"
     return
   fi
+  target_url=$(gh_target_url "${args[@]}") || target_url=
+  if [ -n "$target_url" ]; then
+    url_host=$(gh_url_host "$target_url") || return 1
+    [ "$url_host" = github.com ] || return 1
+    url_path=${target_url#*://}
+    url_path=${url_path#*/}
+    url_path=${url_path%%\?*}
+    url_path=${url_path%%\#*}
+    url_candidate=$(printf '%s' "$url_path" | cut -d/ -f1-2)
+    fm_gh_slug_ok "$url_candidate" || return 1
+    printf '%s' "$url_candidate"
+    return 0
+  fi
   url=$(git config --get remote.origin.url 2>/dev/null) || return 1
   fm_gh_slug_from_url "$url"
 }
 
 gh_uses_github() {
-  local arg host
+  local host target_url arg
+  local -a args
+  args=("$@")
   host=$(lower "${GH_HOST:-github.com}")
   [ "$host" = github.com ] || return 1
   while [ "$#" -gt 0 ]; do
     case "$1" in
       --hostname) host=${2:-}; shift ;;
       --hostname=*) host=${1#--hostname=} ;;
-      http://*|https://*)
-        arg=$(gh_url_host "$1") || return 1
-        [ "$arg" = github.com ] || return 1
-        ;;
     esac
     shift
   done
-  [ "$(lower "$host")" = github.com ]
+  [ "$(lower "$host")" = github.com ] || return 1
+  target_url=$(gh_target_url "${args[@]}") || return 0
+  arg=$(gh_url_host "$target_url") || return 1
+  [ "$arg" = github.com ]
 }
 
 action_gh() {
   local home=$1 gh slug token
+  local -a original_args
   shift
+  original_args=("$@")
   gh=$(real_bin gh "$(shim_dir "$home")") || die "gh is not installed on PATH"
-  slug=$(gh_slug "$@") || slug=
-  if gh_uses_github "$@" && [ -n "$slug" ] && uses_bot "$home" "$slug" && token=$(bot_token "$home" "$slug"); then
+  slug=$(gh_slug "${original_args[@]}") || slug=
+  if gh_uses_github "${original_args[@]}" && [ -n "$slug" ] && uses_bot "$home" "$slug" && token=$(bot_token "$home" "$slug"); then
     GH_TOKEN=$token exec "$gh" "$@"
   fi
   exec "$gh" "$@"

@@ -159,6 +159,7 @@ fake_git() {
   cat > "$1/git" <<'SH'
 #!/usr/bin/env bash
 case " $* " in
+  *" ls-remote --get-url "*) printf '%s\n' "${FAKE_EFFECTIVE_URL:-${*: -1}}"; exit 0 ;;
   *" config --get remote.origin.url "*) echo "${FAKE_ORIGIN:-}"; exit 0 ;;
   *" config --get branch.main.pushRemote "*|*" config --get remote.pushDefault "*|*" config --get branch.main.remote "*) exit 1 ;;
   *" remote get-url --push --all "*) printf '%s\n' "${FAKE_PUSH_URLS:-${FAKE_PUSH_ORIGIN:-${FAKE_ORIGIN:-}}}"; exit 0 ;;
@@ -261,6 +262,12 @@ test_git_shim_targets_only_bot_repositories() {
   assert_no_grep 'credential.' "$GITLOG.1" "different fetch URLs keep owner credentials"
   assert_contains "$out" 'fetch destinations' "the mismatched fetch destinations are reported"
   rm -f "$GITLOG".*
+  run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" \
+    FAKE_EFFECTIVE_URL=git@github.com:acme/widget.git \
+    "$SCRIPT" git "$HOME_DIR" fetch git@github.com:acme/source.git >/dev/null
+  assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
+    "a direct URL uses Git's rewritten destination for identity"
+  rm -f "$GITLOG".*
   for spec in \
     'push --repo git@github.com:acme/widget.git HEAD' \
     'fetch --repo=acme/widget origin' \
@@ -333,6 +340,8 @@ test_gh_shim_selects_token_by_repository() {
     "GitHub.com URL host matching ignores case"
   assert_contains "$(gh_run pr view https://ghe.example/acme/widget/pull/1)" 'token= ' \
     "an enterprise PR URL keeps owner credentials"
+  assert_contains "$(gh_run pr create --repo acme/owner --body https://github.com/acme/widget/pull/1)" 'token= ' \
+    "a URL in the body cannot override the explicit repository"
   assert_contains "$(gh_run api repos/acme/unlisted/pulls)" "token= " "an unlisted api path keeps the owner's login"
   origin="$W/clone"
   "$REAL_GIT" init -q "$origin"
