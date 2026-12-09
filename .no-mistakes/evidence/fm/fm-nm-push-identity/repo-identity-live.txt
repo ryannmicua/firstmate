@@ -1,0 +1,12 @@
+--- selected repository ---
+fm-repo-identity: notice: gh-bot-identity is not installed; using the built-in list /tmp/fm-identity-live4.WfUmFa/home/config/github-identity-repos
+bot
+--- gh --repo bot selection ---
+GH_HOST=github.com GH_TOKEN=ghp_LiveSyntheticToken0001 args=pr view 4 --repo acme/widget 
+--- enterprise host stays owner ---
+GH_HOST=github.com GH_TOKEN=owner-session args=api --hostname ghe.example repos/acme/widget 
+--- positional repo-looking argument stays owner ---
+GH_HOST=github.com GH_TOKEN=owner-session args=pr view repos/acme/widget 
+--- real git credential fill ---
+username=x-access-token
+password=ghp_LiveSyntheticToken0001

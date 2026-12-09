@@ -1,0 +1,4 @@
+Command: tests/fm-repo-identity.test.sh && tests/fm-gh-identity.test.sh
+Result: fm-repo-identity.test.sh passed; fm-gh-identity.test.sh failed at its first gh shim assertion.
+Failure: --repo of a listed repository uses the bot (missing token=ghp_InventedBotToken0001).
+Diagnosis: test fixture PATH puts FAKEBIN before W/realbin, so the generic fake gh shadows the recording gh executable and emits no token.
