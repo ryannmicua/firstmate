@@ -218,7 +218,7 @@ git_subcommand() {
 # git_remote_urls <git> <subcommand> <args...>: print target URLs for a git
 # transport command, resolving a remote name or Git's default remote.
 git_remote_urls() {
-  local git=$1 sub=$2 seen=0 target= explicit_target= remote= branch
+  local git=$1 sub=$2 seen=0 target='' explicit_target='' remote='' branch
   local -a global
   shift 2
   global=()
@@ -314,7 +314,7 @@ action_git() {
 
 # gh_target_url <args...>: print the URL used as a positional repository target.
 gh_target_url() {
-  local command=${1:-} action=${2:-} arg option
+  local command=${1:-} action=${2:-} arg
   shift 2 2>/dev/null || true
   case "$command:$action" in
     pr:view|pr:checkout|pr:merge|pr:close|pr:reopen|pr:edit|pr:comment|pr:diff|pr:checks|pr:ready|pr:review|issue:view|issue:checkout|issue:close|issue:reopen|issue:edit|issue:comment|issue:develop|repo:view|repo:clone) ;;
