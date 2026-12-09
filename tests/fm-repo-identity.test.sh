@@ -275,6 +275,10 @@ test_gh_shim_selects_token_by_repository() {
   assert_contains "$(gh_run pr create -R Acme/Widget --title t)" "token=$BOT_TOKEN" "-R matches case-insensitively"
   assert_contains "$(gh_run api --hostname github.com repos/acme/widget/actions/runs -f per_page=100)" "token=$BOT_TOKEN" \
     "an api path of a listed repository uses the bot"
+  assert_contains "$(gh_run api --hostname ghe.example repos/acme/widget)" 'token= ' \
+    "an enterprise API hostname keeps owner credentials"
+  assert_contains "$(run env GH_HOST=ghe.example PATH="$shim:$W/realbin:$FAKEBIN:$CLEAN_PATH" "$SCRIPT" gh "$HOME_DIR" api repos/acme/widget 2>&1)" 'token= ' \
+    "GH_HOST keeps non-GitHub API credentials with the owner"
   assert_contains "$(gh_run pr view repos/acme/widget)" 'token= ' "a positional repo-looking argument does not select the bot"
   assert_contains "$(gh_run pr view 1 --repo acme/unlisted)" "token= " "an unlisted repository keeps the owner's login"
   assert_contains "$(gh_run api repos/acme/unlisted/pulls)" "token= " "an unlisted api path keeps the owner's login"
@@ -299,15 +303,15 @@ test_install_service_writes_dropin_without_restart() {
 printf '%s\n' "\$*" >> "$W/systemctl.log"
 case "\$*" in
   *list-unit-files*) echo 'no-mistakes-daemon-abc.service enabled enabled' ;;
-  *show*) echo 'Environment="PATH=/opt/tool bin:/usr/local/bin:/usr/bin" OTHER=value' ;;
+  *show*) echo 'PATH="/opt/tool bin:/usr/local/bin:/usr/bin" OTHER=value' ;;
 esac
 SH
   chmod +x "$FAKEBIN/systemctl"
   out=$(run "$SCRIPT" install-service 2>&1) || fail "install-service failed: $out"
   dropin="$USER_HOME/.config/systemd/user/no-mistakes-daemon-abc.service.d/fm-repo-identity.conf"
   shim="$(cd "$HOME_DIR" && pwd -P)/state/repo-identity/bin"
-  assert_grep "Environment=PATH=$shim:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" "$dropin" "the drop-in sets the shim PATH first"
-  assert_grep '^UnsetEnvironment=PATH$' "$dropin" "the drop-in clears only the inherited unit PATH"
+  assert_grep "Environment=\"PATH=$shim:/opt/tool bin:/usr/local/bin:/usr/bin\"" "$dropin" "the drop-in prepends shims and preserves the quoted unit PATH"
+  assert_not_contains "$(cat "$dropin")" 'UnsetEnvironment=PATH' "the drop-in keeps PATH available to systemd"
   assert_not_contains "$(cat "$dropin")" 'OTHER=' "the generated drop-in adds no unrelated environment assignment"
   assert_grep 'Environment=PATH=' "$dropin" "the drop-in changes PATH through the service environment directive"
   [ -x "$shim/git" ] && [ -x "$shim/gh" ] || fail "install-service did not write both shims"

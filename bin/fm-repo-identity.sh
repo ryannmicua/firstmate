@@ -326,12 +326,27 @@ gh_slug() {
   fm_gh_slug_from_url "$url"
 }
 
+gh_uses_github() {
+  local arg host=${GH_HOST:-github.com} api=0
+  [ "$host" = github.com ] || return 1
+  [ "${1:-}" = api ] && { api=1; shift; }
+  [ "$api" -eq 1 ] || return 0
+  while [ "$#" -gt 0 ]; do
+    case "$1" in
+      --hostname) host=${2:-}; shift ;;
+      --hostname=*) host=${1#--hostname=} ;;
+    esac
+    shift
+  done
+  [ "$host" = github.com ]
+}
+
 action_gh() {
   local home=$1 gh slug token
   shift
   gh=$(real_bin gh "$(shim_dir "$home")") || die "gh is not installed on PATH"
   slug=$(gh_slug "$@") || slug=
-  if [ -n "$slug" ] && uses_bot "$home" "$slug" && token=$(bot_token "$home" "$slug"); then
+  if gh_uses_github "$@" && [ -n "$slug" ] && uses_bot "$home" "$slug" && token=$(bot_token "$home" "$slug"); then
     GH_TOKEN=$token exec "$gh" "$@"
   fi
   exec "$gh" "$@"
@@ -351,8 +366,20 @@ dropin_file() {
   printf '%s' "${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/$1.d/fm-repo-identity.conf"
 }
 
+unit_path() {
+  local unit=$1 environment
+  environment=$(systemctl --user show -p Environment --value "$unit" 2>/dev/null) || return 1
+  python3 -c '
+import shlex, sys
+for entry in shlex.split(sys.argv[1]):
+    if entry.startswith("PATH="):
+        print(entry[5:])
+        break
+' "$environment"
+}
+
 action_install_service() {
-  local home unit shims dropin name rc=0
+  local home unit shims dropin name rc=0 path
   home=$(resolve_home "${FM_HOME:-$SCRIPT_DIR/..}") || die "cannot resolve FM_HOME"
   unit=$(service_unit "${1:-}") || exit 1
   shims=$(shim_dir "$home")
@@ -363,10 +390,13 @@ action_install_service() {
       || die "cannot write $shims/$name"
     chmod 0755 "$shims/$name" || die "cannot make $shims/$name executable"
   done
+  path=$(unit_path "$unit") || die "cannot read PATH from $unit"
+  [ -n "$path" ] || path=$PATH
+  case ":$path:" in *":$shims:"*) ;; *) path="$shims:$path" ;; esac
   dropin=$(dropin_file "$unit")
   mkdir -p "$(dirname "$dropin")" || die "cannot create $(dirname "$dropin")"
   printf '%s\n' '# Written by fm-repo-identity.sh install-service; remove with uninstall-service.' \
-    '[Service]' 'UnsetEnvironment=PATH' "Environment=PATH=$shims:%h/.local/bin:/usr/local/bin:/usr/bin:/bin" > "$dropin" || die "cannot write $dropin"
+    '[Service]' "Environment=\"PATH=$path\"" > "$dropin" || die "cannot write $dropin"
   systemctl --user daemon-reload || die "systemctl --user daemon-reload failed"
   fm_gh_bot_helper "$home/config" >/dev/null || rc=$?
   case "$rc" in
