@@ -2967,7 +2967,7 @@ If the identity is configured but cannot be used, such as an unreadable secret, 
 Current limits:
 
 - `paseo-agent` does not yet support the configured GitHub identity; ship and scout spawns and relaunches refuse with that backend until identity support is added.
-- The no-mistakes pipeline pushes and opens its pull request from its own shared daemon, which uses this machine's own sign-in, so under that delivery path the commits carry the configured identity but the push and the pull request are the owner's unless the repository is chosen for the bot under [Per-repository identity for no-mistakes](#per-repository-identity-for-no-mistakes); the direct pull request path uses the identity end to end.
+- The no-mistakes pipeline uses this machine's own sign-in by default; repositories configured for the bot use that identity through the daemon shims described under [Per-repository identity for no-mistakes](#per-repository-identity-for-no-mistakes). The direct pull request path uses the configured identity end to end.
 - Only `gh` found on `PATH` and git over github.com use the identity; a tool that calls the GitHub API with credentials of its own is outside this wiring.
 - A worker never falls back to the owner's sign-in inside a launched session: a repository the identity cannot reach fails rather than switching accounts.
 
@@ -2980,7 +2980,7 @@ When it is installed, firstmate's workers and the no-mistakes service take the b
 When it is absent, firstmate keeps its built-in behaviour and says so once: `fm-gh-identity.sh prepare-worker` and `fm-repo-identity.sh install-service` print a notice naming the built-in source.
 
 Firstmate finds the helper at the absolute path written on the first line of `config/gh-bot-identity-path` when that file exists, otherwise as `gh-bot-identity` on `PATH`.
-A `config/gh-bot-identity-path` that names no executable is an error, never a reason to pick another identity: workers stop, and the no-mistakes service uses the owner's login with a warning.
+If that configured path names no executable, worker setup fails and the no-mistakes service warns and uses the owner's login.
 
 The helper's interface, which firstmate relies on:
 
@@ -2999,8 +2999,8 @@ Firstmate calls only `uses-bot` and `token`, and still reads the commit author a
 
 ### Per-repository identity for no-mistakes
 
-The no-mistakes daemon pushes and opens pull requests with this machine's own sign-in.
-`bin/fm-repo-identity.sh install-service` lets chosen repositories use the bot there instead, and every other repository keeps the owner's login exactly as before.
+The no-mistakes daemon uses this machine's own sign-in unless a repository is selected for the bot.
+`bin/fm-repo-identity.sh install-service` routes chosen repositories through the bot and leaves other repositories on the owner's login.
 It writes `git` and `gh` shims under `state/repo-identity/bin` and a systemd drop-in that puts them first on the daemon's `PATH`; it reloads systemd but never restarts the shared daemon, so the change takes effect at the daemon's next restart.
 `bin/fm-repo-identity.sh uninstall-service` removes both.
 Nothing is written to the owner's global git or gh configuration.
@@ -3010,11 +3010,8 @@ Without it, the built-in list `config/github-identity-repos` decides: one `<owne
 A repository not on the list uses the owner, and so does every repository when the list is unreadable or malformed, with a warning on each use.
 `bin/fm-repo-identity.sh which <owner/repo>` prints the current choice.
 
-For a repository that uses the bot:
-
-- a push, fetch, pull, or ls-remote naming it goes over HTTPS, with that repository's exact URL answered by the bot's token;
-- a gh call naming it with `--repo`, `-R`, a `repos/<owner>/<repo>` API path, `GH_REPO`, or the working directory's `origin` runs with the bot's token;
-- commits keep their authors; only who pushes and who opens or updates the pull request changes.
+For a repository selected for the bot, git push, fetch, pull, and ls-remote operations use the bot token for its GitHub.com destination; gh operations targeting that repository also use the bot token.
+Commits keep their authors; only the identity used for remote operations changes.
 
 A push GitHub refuses because the bot may not change files under `.github/workflows/` is pushed once more as the owner, with a warning.
 When the bot's token cannot be had, the shims warn and use the owner's login.
