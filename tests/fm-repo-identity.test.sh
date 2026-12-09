@@ -45,6 +45,7 @@ make_world() {
   printf '%s' '{"permissions":{"push":true}}' > "$W/bodies/writable"
   printf '%s' '{"permissions":{"push":false}}' > "$W/bodies/readonly"
   printf '%s\t%s\t%s\t%s\n' GET '/repos/acme/widget' 200 "$W/bodies/writable" > "$W/routes"
+  printf '%s\t%s\t%s\t%s\n' GET '/repos/Acme/Widget' 200 "$W/bodies/writable" >> "$W/routes"
   printf '%s\t%s\t%s\t%s\n' GET '/repos/acme/readonly' 200 "$W/bodies/readonly" >> "$W/routes"
   fm_test_fake_github_api "$FAKEBIN" "$W/api-log" "$W/routes"
   printf '%s\n' '#!/usr/bin/env bash' 'cat >/dev/null' \
@@ -294,7 +295,7 @@ test_gh_shim_selects_token_by_repository() {
   # shellcheck disable=SC2016 # The fake gh expands its own environment.
   printf '%s\n' '#!/usr/bin/env bash' 'printf "token=%s args=%s\n" "${GH_TOKEN:-}" "$*"' > "$W/realbin/gh"
   chmod +x "$W/realbin/gh"
-  gh_run() { run env FM_GH_API_URL=https://api.test.invalid PATH="$shim:$FAKEBIN:$W/realbin:$CLEAN_PATH" "$SCRIPT" gh "$HOME_DIR" "$@" 2>&1; }
+  gh_run() { run env FM_GH_API_URL=https://api.test.invalid PATH="$shim:$W/realbin:$FAKEBIN:$CLEAN_PATH" "$SCRIPT" gh "$HOME_DIR" "$@" 2>&1; }
   assert_contains "$(gh_run pr view 35 --repo acme/widget --json state)" "token=$BOT_TOKEN" "--repo of a listed repository uses the bot"
   assert_contains "$(gh_run pr create -R Acme/Widget --title t)" "token=$BOT_TOKEN" "-R matches case-insensitively"
   assert_contains "$(gh_run api --hostname github.com repos/acme/widget/actions/runs -f per_page=100)" "token=$BOT_TOKEN" \
