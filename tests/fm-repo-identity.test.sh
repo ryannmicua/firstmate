@@ -18,7 +18,12 @@ HELPER_TOKEN=ghs_InventedHelperToken0001
 OWNER_SECRET='owner-login-InventedSecret0001'
 REAL_GIT=$(command -v git)
 
-CLEAN_PATH=$PATH
+CLEAN_PATH=
+IFS=: read -r -a _path_dirs <<<"$PATH"
+for _d in "${_path_dirs[@]}"; do
+  [ -n "$_d" ] && [ ! -e "$_d/gh-bot-identity" ] && CLEAN_PATH="${CLEAN_PATH:+$CLEAN_PATH:}$_d"
+done
+unset _d _path_dirs
 
 # make_world <name> [list-lines...]: a home with a token identity and the
 # given built-in config/github-identity-repos lines (no file when none given),
@@ -310,10 +315,28 @@ SH
   out=$(run "$SCRIPT" install-service 2>&1) || fail "install-service failed: $out"
   dropin="$USER_HOME/.config/systemd/user/no-mistakes-daemon-abc.service.d/fm-repo-identity.conf"
   shim="$(cd "$HOME_DIR" && pwd -P)/state/repo-identity/bin"
-  assert_grep "Environment=\"PATH=$shim:/opt/tool bin:/usr/local/bin:/usr/bin\"" "$dropin" "the drop-in prepends shims and preserves the quoted unit PATH"
-  assert_not_contains "$(cat "$dropin")" 'UnsetEnvironment=PATH' "the drop-in keeps PATH available to systemd"
-  assert_not_contains "$(cat "$dropin")" 'OTHER=' "the generated drop-in adds no unrelated environment assignment"
-  assert_grep 'Environment=PATH=' "$dropin" "the drop-in changes PATH through the service environment directive"
+  python3 - "$dropin" "$shim" <<'PY' || fail "the systemd Environment directive changes the effective unit environment"
+import shlex
+import sys
+
+dropin, shim = sys.argv[1:]
+directives = {}
+for line in open(dropin):
+    key, separator, value = line.rstrip("\n").partition("=")
+    if separator and key in {"Environment", "UnsetEnvironment"}:
+        directives.setdefault(key, []).append(value)
+environment = {}
+for value in directives.get("Environment", []):
+    for assignment in shlex.split(value):
+        name, separator, item = assignment.partition("=")
+        assert separator
+        environment[name] = item
+assert environment == {"PATH": f"{shim}:/opt/tool bin:/usr/local/bin:/usr/bin"}
+assert "PATH" not in directives.get("UnsetEnvironment", [])
+effective = {"PATH": "/opt/tool bin:/usr/local/bin:/usr/bin", "OTHER": "value"}
+effective.update(environment)
+assert effective == {"PATH": f"{shim}:/opt/tool bin:/usr/local/bin:/usr/bin", "OTHER": "value"}
+PY
   [ -x "$shim/git" ] && [ -x "$shim/gh" ] || fail "install-service did not write both shims"
   assert_grep 'daemon-reload' "$W/systemctl.log" "install-service reloads systemd"
   grep -q 'restart' "$W/systemctl.log" && fail "install-service restarted the daemon"
