@@ -1080,7 +1080,7 @@ SH
 # single invocation still follows in-set sources and is not the no-x posture.
 fm_lint_nox_one_root() {
   local index=$1 path=$2 outdir=$3
-  shellcheck --norc --format gcc -- "$path" > "$outdir/$index" || true
+  "$LINT" --fast -- "$path" > "$outdir/$index" 2>&1 || true
 }
 
 test_changed_flag_keeps_source_following_in_ci() {

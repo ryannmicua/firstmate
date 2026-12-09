@@ -296,7 +296,7 @@ make_token_world() {
 }
 
 test_token_identity_prepares_and_answers() {
-  local dir envf out status realbin cred
+  local dir envf out status realbin
   make_token_world token
   dir="$HOME_DIR/state/t7.gh-identity"
   out=$(app prepare-worker "$dir" acme/widget 2>&1)
