@@ -215,11 +215,10 @@ git_subcommand() {
   done
 }
 
-# git_remote_url <git> <subcommand> <args...>: print the URL a push, fetch,
-# pull, or ls-remote talks to: its first non-option argument, resolved through
-# the remote's configured URL when it is a remote name, or origin when absent.
-git_remote_url() {
-  local git=$1 sub=$2 seen=0 target= refspec=0
+# git_remote_urls <git> <subcommand> <args...>: print target URLs for a git
+# transport command, resolving a remote name or Git's default remote.
+git_remote_urls() {
+  local git=$1 sub=$2 seen=0 target= remote= branch
   local -a global
   shift 2
   global=()
@@ -235,27 +234,32 @@ git_remote_url() {
       -o|--push-option|--receive-pack|--upload-pack|--exec|--depth|--server-option|--refmap|--recurse-submodules-default) shift 2; continue ;;
       --) shift; target=${1:-}; break ;;
       -*) shift; continue ;;
-      *)
-        if [ "$refspec" -eq 0 ]; then target=$1; refspec=1; shift; continue; fi
-        break
-        ;;
+      *) target=$1; break ;;
     esac
   done
-  [ -n "$target" ] || target=origin
   case "$target" in
-    *://*|git@*:*) printf '%s' "$target" ;;
-    *)
-      if [ "$sub" = push ]; then
-        "$git" ${global[@]+"${global[@]}"} remote get-url --push "$target" 2>/dev/null
-      else
-        "$git" ${global[@]+"${global[@]}"} config --get "remote.$target.url" 2>/dev/null
-      fi
-      ;;
+    *://*|*@*:* ) printf '%s\n' "$target"; return 0 ;;
   esac
+  if [ -n "$target" ] && "$git" ${global[@]+"${global[@]}"} remote 2>/dev/null | grep -Fxq -- "$target"; then
+    remote=$target
+  else
+    branch=$($git ${global[@]+"${global[@]}"} symbolic-ref --quiet --short HEAD 2>/dev/null) || branch=
+    if [ "$sub" = push ]; then
+      remote=$($git ${global[@]+"${global[@]}"} config --get "branch.$branch.pushRemote" 2>/dev/null) || remote=
+      [ -n "$remote" ] || remote=$($git ${global[@]+"${global[@]}"} config --get remote.pushDefault 2>/dev/null) || remote=
+    fi
+    [ -n "$remote" ] || remote=$($git ${global[@]+"${global[@]}"} config --get "branch.$branch.remote" 2>/dev/null) || remote=
+    [ -n "$remote" ] || remote=origin
+  fi
+  if [ "$sub" = push ]; then
+    "$git" ${global[@]+"${global[@]}"} remote get-url --push --all "$remote" 2>/dev/null
+  else
+    "$git" ${global[@]+"${global[@]}"} config --get "remote.$remote.url" 2>/dev/null
+  fi
 }
 
 action_git() {
-  local home=$1 git sub url slug u tmp rc helper
+  local home=$1 git sub urls url slug u tmp rc helper candidate
   local -a rewrite creds
   shift
   git=$(real_bin git "$(shim_dir "$home")") || die "git is not installed on PATH"
@@ -264,8 +268,18 @@ action_git() {
     push|fetch|pull|ls-remote) ;;
     *) exec "$git" "$@" ;;
   esac
-  url=$(git_remote_url "$git" "$sub" "$@") || url=
-  slug=$(fm_gh_slug_from_url "$url" 2>/dev/null) || slug=
+  urls=$(git_remote_urls "$git" "$sub" "$@") || urls=
+  slug=
+  while IFS= read -r url; do
+    [ -n "$url" ] || continue
+    candidate=$(fm_gh_slug_from_url "$url" 2>/dev/null) || candidate=
+    if [ -z "$candidate" ] || { [ -n "$slug" ] && [ "$candidate" != "$slug" ]; }; then
+      if [ "$sub" = push ]; then warn "push destinations for ${url:-remote} differ or are not GitHub URLs; using the owner's login"; fi
+      slug=
+      break
+    fi
+    slug=$candidate
+  done <<<"$urls"
   if [ -z "$slug" ] || ! uses_bot "$home" "$slug"; then
     exec "$git" "$@"
   fi

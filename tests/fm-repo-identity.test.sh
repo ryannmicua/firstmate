@@ -159,7 +159,10 @@ fake_git() {
 #!/usr/bin/env bash
 case " $* " in
   *" config --get remote.origin.url "*) echo "${FAKE_ORIGIN:-}"; exit 0 ;;
-  *" remote get-url --push origin "*) echo "${FAKE_PUSH_ORIGIN:-${FAKE_ORIGIN:-}}"; exit 0 ;;
+  *" config --get branch.main.pushRemote "*|*" config --get remote.pushDefault "*|*" config --get branch.main.remote "*) exit 1 ;;
+  *" remote get-url --push --all "*) printf '%s\n' "${FAKE_PUSH_URLS:-${FAKE_PUSH_ORIGIN:-${FAKE_ORIGIN:-}}}"; exit 0 ;;
+  *" remote ") echo origin; exit 0 ;;
+  *" symbolic-ref --quiet --short HEAD "*) echo main; exit 0 ;;
 esac
 n=1
 while [ -e "$GITLOG.$n" ]; do n=$((n + 1)); done
@@ -228,6 +231,17 @@ test_git_shim_targets_only_bot_repositories() {
     "$SCRIPT" git "$HOME_DIR" push origin feature/topic >/dev/null
   assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
     "a slash in a ref does not replace the named push remote"
+  rm -f "$GITLOG".*
+  run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/widget.git \
+    "$SCRIPT" git "$HOME_DIR" push HEAD:refs/heads/topic >/dev/null
+  assert_grep 'credential.https://github.com/acme/widget.git.helper=' "$GITLOG.1" \
+    "a refspec without a remote uses the default push remote"
+  rm -f "$GITLOG".*
+  out=$(run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/widget.git \
+    FAKE_PUSH_URLS=$'git@github.com:acme/widget.git\ngit@github.com:acme/other.git' \
+    "$SCRIPT" git "$HOME_DIR" push origin HEAD 2>&1)
+  assert_no_grep 'credential.' "$GITLOG.1" "multiple destination repositories use the owner without bot credentials"
+  assert_contains "$out" "push destinations" "the differing push destinations are reported"
   rm -f "$GITLOG".*
   run env PATH="$W/realbin:$FAKEBIN:$CLEAN_PATH" FAKE_ORIGIN=git@github.com:acme/source.git \
     "$SCRIPT" git "$HOME_DIR" fetch origin >/dev/null
