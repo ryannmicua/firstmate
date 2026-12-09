@@ -47,9 +47,6 @@
 # bin/backends/hc.sh adds herdr-core (`hc`, the core under Herdr.app), also
 # EXPERIMENTAL, spawn-capable, and session-provider-only; see
 # docs/hc-backend.md "Runtime auto-detection" for its selection contract.
-# bin/backends/paseo-agent.sh (`paseo-agent`) is EXPERIMENTAL and explicit-only:
-# Paseo owns the agent and task worktree and requires an already reachable
-# daemon. See docs/paseo-agent-backend.md for its provider and lifecycle limits.
 # Codex App is intentionally not in the known set yet.
 # docs/codex-app-backend.md owns that blocked backend contract.
 #
@@ -57,8 +54,8 @@
 # treats that as `tmux` (fm_backend_of_meta), and fm-spawn.sh does not write
 # `backend=tmux` for a default-backend task, so existing and newly spawned
 # default-path metas stay byte-identical. Only a task spawned on a non-tmux
-# spawn-capable backend, currently herdr, zellij, orca, cmux, paseo, rex,
-# t3code, tern, hc, or paseo-agent, carries an explicit `backend=` line.
+# spawn-capable backend, currently herdr, zellij, orca, cmux, paseo, rex, or
+# t3code, tern, or hc, carries an explicit `backend=` line.
 #
 # Event-source framing (herdr-addendum "Events as the core abstraction"): a
 # backend's supervision surface is conceptually an EVENT SOURCE - it produces
@@ -102,10 +99,9 @@ FM_BACKEND_CONFIG_DIR="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # was exercised against a real Tern.
 # codex-app remains deliberately absent; see docs/codex-app-backend.md.
 # hc is EXPERIMENTAL and spawn-capable, session-provider-only like tmux
-# (docs/hc-backend.md). paseo-agent is EXPERIMENTAL, explicit-only, and owns
-# both the agent and worktree (docs/paseo-agent-backend.md).
-FM_BACKEND_KNOWN="tmux herdr zellij orca cmux paseo rex t3code tern hc paseo-agent"
-FM_BACKEND_SPAWN="tmux herdr zellij orca cmux paseo rex t3code tern hc paseo-agent"
+# (docs/hc-backend.md).
+FM_BACKEND_KNOWN="tmux herdr zellij orca cmux paseo rex t3code tern hc"
+FM_BACKEND_SPAWN="tmux herdr zellij orca cmux paseo rex t3code tern hc"
 
 # fm_backend_list_contains: whitespace-delimited membership without relying on
 # shell word splitting. fm-backend.sh is normally sourced by bash scripts, but
@@ -624,14 +620,6 @@ fm_backend_capability() {  # <backend> <cap>
       cap_secondmate=no cap_remote_secondmate=no cap_supervisor=no
       cap_required_tools='hc jq treehouse'
       ;;
-    paseo-agent)
-      # Paseo owns the agent and its worktree; exit and relaunch use the
-      # adapter's native stop/status path, never a recovery-grade classifier.
-      cap_visible_capture=no cap_push=no cap_keys='C-c'
-      cap_state_verified=no cap_exit=yes cap_relaunch=yes
-      cap_secondmate=no cap_remote_secondmate=no cap_supervisor=no
-      cap_required_tools='paseo jq'
-      ;;
     *)
       echo "error: backend '$backend' has no capability answers (known: $FM_BACKEND_KNOWN)" >&2
       return 1
@@ -703,16 +691,13 @@ fm_backend_capable() {  # <backend> <cap> [word]
 # the required-tools answers in fm_backend_capability's table, the single owner
 # of the per-backend dependency delta, so bootstrap follows the RESOLVED
 # backend instead of demanding an inactive backend's tools. Each set is:
-#   - the session-provider CLI itself (tmux/herdr/zellij/orca/cmux/paseo/rex/tern,
-#     and paseo for paseo-agent);
-#   - jq, for the JSON-emitting adapters (herdr, zellij, cmux, paseo, rex, tern,
-#     paseo-agent) whose spawn/liveness
+#   - the session-provider CLI itself (tmux/herdr/zellij/orca/cmux/paseo/rex/tern);
+#   - jq, for the JSON-emitting adapters (herdr, zellij, cmux, paseo, rex, tern) whose spawn/liveness
 #     paths parse the backend's JSON output (see each adapter's
 #     tool check, e.g. fm_backend_herdr_tool_check);
 #   - the treehouse worktree provider for every session-provider-only backend
 #     (tmux, herdr, zellij, cmux, paseo, rex, t3code, tern); orca owns its own task worktree and
-#     terminal, so it drops both treehouse and any other backend's session CLI,
-#     and paseo-agent owns its own task worktree and agent, so it drops treehouse;
+#     terminal, so it drops both treehouse and any other backend's session CLI;
 #   - node for t3code, whose adapter speaks MCP to the T3 server through
 #     bin/fm-t3-mcp.mjs.
 # Prints a single space-separated line and returns 0 for a known backend; an
@@ -870,7 +855,7 @@ fm_backend_worktree_identity_repair_hint() {  # <meta-file>
 
 fm_backend_validate_task_endpoint() {  # <meta-file> <task-id>
   local meta=$1 id=$2 backend_count backend window worktree project binding_count binding
-  local session pane recorded_session workspace tab terminal worktree_id surface rex_window rex_server thread block paseo_agent paseo_workspace
+  local session pane recorded_session workspace tab terminal worktree_id surface rex_window rex_server thread block
   FM_BACKEND_VALIDATED_BACKEND=
   FM_BACKEND_VALIDATED_TARGET=
   [ -f "$meta" ] && [ ! -L "$meta" ] || {
@@ -1090,20 +1075,6 @@ fm_backend_validate_task_endpoint() {  # <meta-file> <task-id>
         || ! fm_backend_endpoint_atom_valid "$recorded_session" \
         || ! fm_backend_endpoint_atom_valid "$terminal"; then
         echo "REFUSED: hc endpoint metadata for task $id is malformed or inconsistent; preserving task state." >&2
-        return 1
-      fi
-      ;;
-    paseo-agent)
-      [ "$binding" = "$id" ] || {
-        echo "REFUSED: Paseo agent endpoint metadata for task $id lacks an exact task binding; preserving task state." >&2
-        return 1
-      }
-      paseo_agent=$(fm_backend_meta_exact_value "$meta" paseo_agent_id) || paseo_agent=
-      paseo_workspace=$(fm_backend_meta_exact_value "$meta" paseo_workspace_id) || paseo_workspace=
-      if [ "$window" != "$paseo_agent" ] || [ -z "$paseo_agent" ] || [ -z "$paseo_workspace" ] \
-        || ! fm_backend_endpoint_atom_valid "$paseo_agent" \
-        || ! fm_backend_endpoint_atom_valid "$paseo_workspace"; then
-        echo "REFUSED: Paseo agent endpoint metadata for task $id is malformed or inconsistent; preserving task state." >&2
         return 1
       fi
       ;;
@@ -1378,9 +1349,6 @@ fm_backend_source() {  # <name>
     hc)
       set -- fm-backend-hometag-lib.sh fm-composer-lib.sh fm-agent-process-lib.sh fm-session-lock-lib.sh fm-gemini-lib.sh fm-hermes-process-lib.sh fm-cursor-lib.sh
       ;;
-    paseo-agent)
-      set --
-      ;;
     *)
       return 1
       ;;
@@ -1461,13 +1429,6 @@ fm_backend_source() {  # <name>
         _FM_BACKEND_HC_SOURCED=1
       fi
       ;;
-    paseo-agent)
-      if [ -z "${_FM_BACKEND_PASEO_AGENT_SOURCED:-}" ]; then
-        # shellcheck source=/dev/null
-        . "$adapter" || return 1
-        _FM_BACKEND_PASEO_AGENT_SOURCED=1
-      fi
-      ;;
   esac
 }
 
@@ -1545,7 +1506,6 @@ fm_backend_capture() {  # <backend> <target> <lines> [expected-label]
     t3code) fm_backend_t3code_capture "$@" ;;
     tern) fm_backend_tern_capture "$@" ;;
     hc) fm_backend_hc_capture "$@" ;;
-    paseo-agent) fm_backend_paseo_agent_capture "$@" ;;
     *) echo "error: no capture implementation for backend '$backend'" >&2; return 1 ;;
   esac
 }
@@ -1612,7 +1572,6 @@ fm_backend_send_key() {  # <backend> <target> <key> [expected-label]
     t3code) fm_backend_t3code_send_key "$@" ;;
     tern) fm_backend_tern_send_key "$@" ;;
     hc) fm_backend_hc_send_key "$@" ;;
-    paseo-agent) fm_backend_paseo_agent_send_key "$@" ;;
     *) echo "error: no send-key implementation for backend '$backend'" >&2; return 1 ;;
   esac
 }
@@ -1623,32 +1582,29 @@ fm_backend_send_key() {  # <backend> <target> <key> [expected-label]
 # A pane that already shows the recognised dialog is refused before any
 # adapter types, so that submit neither types the text nor sends Enter.
 fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sleep> <settle> [expected-label]
-  local backend=$1 rc=0 target label dialog composer_check=0
+  local backend=$1 rc=0 target label dialog
   shift
   target=$1
   label=${6:-}
   fm_backend_source "$backend" || return 1
-  if fm_backend_composer_state_supported "$backend"; then
-    composer_check=1
-    # Every Enter loop below reads the dialog sink, so it must exist before
-    # any adapter types: a sink that fails here leaves the composer untouched.
-    fm_composer_dialog_sink_prepare || {
-      echo "error: the dialog check for a $backend submit could not be recorded" >&2
-      return 1
-    }
-    # One composer read after the sink exists and before the adapter types.
-    # The classify writes the sink; a named dialog means the next Enter would
-    # answer it.
-    if [ -n "$label" ]; then
-      fm_backend_composer_state "$backend" "$target" "$label" >/dev/null || true
-    else
-      fm_backend_composer_state "$backend" "$target" >/dev/null || true
-    fi
-    if dialog=$(fm_composer_blocking_dialog_noted); then
-      fm_composer_dialog_sink_release
-      echo "error: blocked on a prompt: $dialog" >&2
-      return 1
-    fi
+  # Every Enter loop below reads the dialog sink, so it must exist before
+  # any adapter types: a sink that fails here leaves the composer untouched.
+  fm_composer_dialog_sink_prepare || {
+    echo "error: the dialog check for a $backend submit could not be recorded" >&2
+    return 1
+  }
+  # One composer read after the sink exists and before the adapter types.
+  # The classify writes the sink; a named dialog means the next Enter would
+  # answer it.
+  if [ -n "$label" ]; then
+    fm_backend_composer_state "$backend" "$target" "$label" >/dev/null || true
+  else
+    fm_backend_composer_state "$backend" "$target" >/dev/null || true
+  fi
+  if dialog=$(fm_composer_blocking_dialog_noted); then
+    fm_composer_dialog_sink_release
+    echo "error: blocked on a prompt: $dialog" >&2
+    return 1
   fi
   case "$backend" in
     tmux) fm_backend_tmux_send_text_submit "$@" || rc=$? ;;
@@ -1661,10 +1617,9 @@ fm_backend_send_text_submit() {  # <backend> <target> <text> <retries> <enter-sl
     t3code) fm_backend_t3code_send_text_submit "$@" || rc=$? ;;
     tern) fm_backend_tern_send_text_submit "$@" || rc=$? ;;
     hc) fm_backend_hc_send_text_submit "$@" || rc=$? ;;
-    paseo-agent) fm_backend_paseo_agent_send_text_submit "$@" || rc=$? ;;
     *) echo "error: no send-text implementation for backend '$backend'" >&2; rc=1 ;;
   esac
-  [ "$composer_check" -eq 0 ] || fm_composer_dialog_sink_release
+  fm_composer_dialog_sink_release
   return "$rc"
 }
 
@@ -1699,7 +1654,6 @@ fm_backend_kill() {  # <backend> <target>
     t3code) fm_backend_t3code_kill "$1" ;;
     tern) fm_backend_tern_kill "$@" ;;
     hc) fm_backend_hc_kill "$@" ;;
-    paseo-agent) fm_backend_paseo_agent_kill "$@" ;;
     *) echo "error: no kill implementation for backend '$backend'" >&2; return 1 ;;
   esac
 }
@@ -1741,7 +1695,6 @@ fm_backend_busy_state() {  # <backend> <target>
     t3code) fm_backend_t3code_busy_state "$@" ;;
     tern) fm_backend_tern_busy_state "$@" ;;
     hc) fm_backend_hc_busy_state "$@" ;;
-    paseo-agent) fm_backend_paseo_agent_busy_state "$@" ;;
     *) printf 'unknown' ;;
   esac
 }
@@ -1758,16 +1711,9 @@ fm_backend_busy_state() {  # <backend> <target>
 # fm_composer_classify_screen) - so no backend can hold a private shape
 # assumption; zellij's classifier reads `dump-screen --ansi`, which replaced
 # its old no-classifier content-diff reporting.
-FM_BACKEND_COMPOSER_STATE="tmux herdr zellij orca cmux paseo rex t3code tern hc"
-
-fm_backend_composer_state_supported() {  # <backend>
-  fm_backend_list_contains "$FM_BACKEND_COMPOSER_STATE" "$1"
-}
-
 fm_backend_composer_state() {  # <backend> <target> [expected-label] -> empty|pending|pending-unproven|unknown
   local backend=$1
   shift
-  fm_backend_composer_state_supported "$backend" || { printf 'unknown'; return 0; }
   fm_backend_source "$backend" || { printf 'unknown'; return 0; }
   case "$backend" in
     tmux) fm_tmux_composer_state "$@" ;;
@@ -1854,10 +1800,6 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label]
       fm_backend_source hc || return 1
       fm_backend_hc_target_ready "$target" "$expected_label"
       ;;
-    paseo-agent)
-      fm_backend_source paseo-agent || return 1
-      fm_backend_paseo_agent_target_exists "$target"
-      ;;
     *)
       return 1
       ;;
@@ -1886,8 +1828,8 @@ fm_backend_target_exists() {  # <backend> <target> [expected-label]
 # shared classifier and reads a structured not-found as `missing`. Zellij
 # remains unverified because
 # its secondmate ghost-tab and agent-process recovery path has not been
-# empirically validated. Orca, cmux, paseo, tern, and paseo-agent do not support
-# secondmate spawns. The t3code adapter maps the thread's V2 status through its one status
+# empirically validated. Orca, cmux, paseo, and tern do not support secondmate
+# spawns. The t3code adapter maps the thread's V2 status through its one status
 # table (bin/backends/t3code.sh); there is no process to attribute locally.
 # Tern answers through the same process classifier from `tern process`, but
 # bin/fm-control-lib.sh's fm_control_backend_state_verified does not list it, so
@@ -1904,7 +1846,6 @@ fm_backend_agent_state() {  # <backend> <target>
     t3code) fm_backend_t3code_agent_state "$target" ;;
     tern) fm_backend_tern_agent_state "$target" ;;
     hc) fm_backend_hc_agent_state "$target" ;;
-    paseo-agent) fm_backend_paseo_agent_agent_state "$target" ;;
     *) printf 'unverified' ;;
   esac
 }

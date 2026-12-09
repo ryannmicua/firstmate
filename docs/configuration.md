@@ -111,7 +111,6 @@ Each effective `FM_HOME` contains private operational directories.
 - Project and secondmate registries.
 - Captain preferences and optional shared captain preferences.
 - Learnings, backlog, briefs, scout reports, optional task status archives, and the optional per-task no-mistakes pipeline-spend ledger.
-- Handled steers archived by cleanup under `data/<id>/steers/` (`bin/fm-teardown.sh`).
 - Explicitly installed content-addressed extension packages under `data/extensions/packages/`.
 
 `state/` holds runtime records:
@@ -614,9 +613,8 @@ For spawn-capable adapters, the runtime session-provider backend controls where 
 | `t3code` | Experimental; no dedicated real-backend CI lane | [`docs/t3code-backend.md`](t3code-backend.md) |
 | `tern` | Experimental; no dedicated real-backend CI lane | [`docs/tern-backend.md`](tern-backend.md) |
 | `hc` | Experimental; the `tests-hc` lane runs the hc family against the pinned build | [`docs/hc-backend.md`](hc-backend.md) |
-| `paseo-agent` | Experimental, carried by this fork; no dedicated real-backend CI lane | [`docs/paseo-agent-backend.md`](paseo-agent-backend.md) |
 
-Treehouse remains the worktree provider for tmux, herdr, zellij, cmux, paseo, rex, t3code, tern, and hc, since herdr, zellij, cmux, paseo, rex, t3code, tern, and hc are session providers only; Orca provides both the task worktree and terminal endpoint, and `paseo-agent` provides both the task worktree and agent endpoint.
+Treehouse remains the worktree provider for tmux, herdr, zellij, cmux, paseo, rex, t3code, tern, and hc, since herdr, zellij, cmux, paseo, rex, t3code, tern, and hc are session providers only; Orca provides both the task worktree and terminal endpoint.
 
 ### Backend selection order
 
@@ -636,14 +634,13 @@ See [`docs/cmux-backend.md`](cmux-backend.md#runtime-detection) for why cmux can
 
 Auto-detected Herdr and Rex stay silent like tmux, while auto-detected cmux prints a stderr notice naming `config/backend` and `--backend tmux` because cmux remains experimental.
 For hc notices, missing-piece handling, and detection metadata, see [Runtime auto-detection](hc-backend.md#runtime-auto-detection).
-T3 Code, Zellij, Orca, Paseo, tern, and `paseo-agent` are never auto-detected; select them by putting the name in a local `config/backend` file, by exporting `FM_BACKEND=<name>`, or by telling the first mate in chat.
+T3 Code, Zellij, Orca, Paseo, and tern are never auto-detected; select them by putting the name in a local `config/backend` file, by exporting `FM_BACKEND=<name>`, or by telling the first mate in chat.
 Paseo and tern stay explicit-only because their runtime markers leak into every descendant process, so they cannot stand for a selection (see [`docs/paseo-backend.md`](paseo-backend.md#selection-is-explicit) and [`docs/tern-backend.md`](tern-backend.md#selection-is-explicit)); bare `HC_TERMINAL_*` markers leak the same way, so hc detection requires the Herdr app's own signal.
 
 ### Accepted backends and secondmate limits
 
-Any value other than `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, `hc`, or `paseo-agent` is rejected until another adapter is implemented and verified.
-`fm-spawn.sh` accepts `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, `hc`, and `paseo-agent` for ship and scout tasks; `backend=orca`, `backend=cmux`, `backend=paseo`, `backend=tern`, `backend=hc`, and `backend=paseo-agent` all still refuse `--secondmate` until secondmate launch semantics are designed for each, while `backend=t3code` supports secondmates and runs only the `claude` and `codex` harnesses.
-`backend=paseo-agent` also refuses `--base-branch`, because Paseo creates the task worktree from the project's default branch.
+Any value other than `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, or `hc` is rejected until another adapter is implemented and verified.
+`fm-spawn.sh` accepts `tmux`, `herdr`, `zellij`, `orca`, `cmux`, `paseo`, `rex`, `t3code`, `tern`, and `hc` for ship and scout tasks; `backend=orca`, `backend=cmux`, `backend=paseo`, `backend=tern`, and `backend=hc` all still refuse `--secondmate` until secondmate launch semantics are designed for each, while `backend=t3code` supports secondmates and runs only the `claude` and `codex` harnesses.
 
 `codex-app` is not an accepted runtime backend yet; [`docs/codex-app-backend.md`](codex-app-backend.md) owns the Codex App boundary.
 
@@ -689,7 +686,6 @@ Task meta records `backend=` only for a non-default backend; an absent `backend=
 
 - A tern task additionally records `tern_session_id=`, `tern_tab_id=`, and `tern_block_id=`.
 - For hc endpoint fields and automatic-selection provenance, see [Task shape and metadata](hc-backend.md#task-shape-and-metadata).
-- A `paseo-agent` task additionally records `paseo_agent_id=` and `paseo_workspace_id=`.
 
 ### Task selectors
 
@@ -771,7 +767,7 @@ T3 discovery requires explicit `FM_BACKEND=t3code` or `config/backend=t3code` an
 That keeps a nested tmux or Herdr pane on its own transport, matching the runtime backend's innermost-first rule.
 Target detection uses `FM_SUPERVISOR_TARGET`, then `$TMUX_PANE`, then `"${HERDR_SESSION:-default}:${HERDR_PANE_ID}"` under herdr, then the [resolved Rex target](rex-backend.md#away-mode), then `"${HC_SESSION:-default}:${HC_TERMINAL_ID}"` when both hc terminal markers are present, then the thread id from that T3 cwd match, then the legacy `firstmate:0` tmux fallback with a warning.
 
-Selecting or discovering any other supervisor backend, including `hc`, `zellij`, `orca`, `cmux`, `paseo`, `paseo-agent`, or `tern`, refuses at daemon startup instead of trying tmux injection primitives against a non-tmux pane.
+Selecting or discovering any other supervisor backend, including `hc`, `zellij`, `orca`, `cmux`, or `tern`, refuses at daemon startup instead of trying tmux injection primitives against a non-tmux pane.
 
 ## Away-mode wedge alarm channels (config/wedge-alarm)
 
@@ -1277,17 +1273,6 @@ The bound is required rather than cosmetic because churn and pane staleness read
 
 The flag is a home-local supervision-noise preference and is not inherited by secondmate homes, which run their own crew mix.
 [`architecture.md`](architecture.md) owns the triage contract and `bin/fm-watch.sh`'s `signal_turnend_panes_churned` owns the exact evidence and fail-closed boundaries.
-
-## Wake-noise suppression (config/wake-noise-suppression)
-
-The optional local, gitignored `config/wake-noise-suppression` presence flag lets this home keep two kinds of no-op supervision wake away from the main session without a model turn.
-With the flag present, eligible repeat captain outcomes are stored as routine and eligible empty wakes are retired without opening a main turn.
-
-With the flag absent both run in shadow mode: suppression changes neither outcome verdicts nor wake delivery, but records comparison evidence and logs what it would have suppressed.
-Every suppression, and every shadow decision, is logged to `state/.watch-triage.log`.
-
-The flag is a home-local supervision-noise preference and is not inherited by secondmate homes.
-The [suppression contract](../bin/fm-wake-suppress-lib.sh) owns eligibility, fingerprint matching, recorded PR state, safety exemptions, and recovery retirement; the [drain's read-only probe](../bin/fm-wake-drain.sh) owns what would be presented.
 
 ## Aborted-run turn-end absorb (config/turnend-abort-absorb)
 
@@ -2191,10 +2176,6 @@ The command shell and worker may still create their own variables.
 
 Unless the Orca environment source below is configured, allowed values come from the destination pane at execution time; they are neither copied from the invoking Firstmate process nor written into the launch command.
 Listing a name does not provision it in a daemon's environment or transfer credentials to another machine.
-When launch-environment filtering is enabled for `paseo-agent`, eligible set allowlisted values are read from the launching environment and passed to Paseo as individual `--env NAME=value` arguments.
-`PASEO_AGENT_ID` is Paseo-owned and never forwarded, and values containing CR or LF are rejected to protect daemon environment parsing.
-The values are visible in process listings on the host running the Paseo daemon.
-An allowlisted name that is unset in the launching environment is omitted; an empty-but-set value is passed as `NAME=`.
 
 On the Orca backend the destination is an Orca terminal whose environment comes from the Orca app and your shell startup files, not from Firstmate or its tmux session.
 Allowlisted names there resolve to whatever that terminal has, often your personal credentials or nothing, so a spawn with a nonempty allowlist prints a warning unless the Orca environment source below is configured.
@@ -2682,17 +2663,15 @@ The `required-tools` answers in `bin/fm-backend.sh`'s `fm_backend_capability` ta
 | `rex` | `rex`, `jq`, `treehouse` |
 | `t3code` | `node`, `treehouse` |
 | `tern` | `tern`, `jq`, `treehouse` |
-| `paseo-agent` | `paseo`, `jq` |
 
-The JSON-emitting adapters (`herdr`, `zellij`, `cmux`, `paseo`, `rex`, `tern`, `paseo-agent`) need `jq` because their spawn and liveness paths parse backend JSON.
+The JSON-emitting adapters (`herdr`, `zellij`, `cmux`, `paseo`, `rex`, `tern`) need `jq` because their spawn and liveness paths parse backend JSON.
 Every session-provider-only backend (`tmux`, `herdr`, `zellij`, `cmux`, `paseo`, `rex`, `t3code`, `tern`) uses `treehouse` for worktrees.
 
 Backend tool availability uses the adapter's own executable resolver, so bootstrap and spawn agree on supported non-`PATH` locations such as cmux's bundled CLI and the Rex server bundle's `rex`.
 An unknown resolved backend emits `BACKEND_INVALID` and blocks dispatch instead of silently dropping its dependency delta or falling back to tmux.
 
 Orca provides both the task worktree and terminal endpoint (see "Runtime backend" above), so `backend=orca` requires only `orca` on top of the universal toolchain and skips both `treehouse` and every other backend's session CLI.
-`paseo-agent` provides the task worktree and agent endpoint, so it requires only `paseo` and `jq` on top of the universal toolchain and skips `treehouse`.
-A herdr, zellij, cmux, paseo, rex, t3code, tern, or paseo-agent home is therefore never told `tmux` is missing, and the `treehouse` 3.0.1 floor plus durable-lease and pool-root upgrade check runs only for the backends that actually use treehouse.
+A herdr, zellij, cmux, paseo, rex, t3code, or tern home is therefore never told `tmux` is missing, and the `treehouse` 3.0.1 floor plus durable-lease and pool-root upgrade check runs only for the backends that actually use treehouse.
 
 **Feature-specific requirements**
 
@@ -2987,7 +2966,6 @@ If the identity is configured but cannot be used, such as an unreadable secret, 
 
 Current limits:
 
-- `paseo-agent` does not yet support the configured GitHub identity; ship and scout spawns and relaunches refuse with that backend until identity support is added.
 - The no-mistakes pipeline pushes and opens its pull request from its own shared daemon, which uses this machine's own sign-in, so under that delivery path the commits carry the configured identity but the push and the pull request are the owner's; the direct pull request path uses the identity end to end.
 - Only `gh` found on `PATH` and git over github.com use the identity; a tool that calls the GitHub API with credentials of its own is outside this wiring.
 - A worker never falls back to the owner's sign-in inside a launched session: a repository the identity cannot reach fails rather than switching accounts.
@@ -3131,11 +3109,6 @@ A recipient must be a configured owner address.
 Any other recipient is refused unless that exact address is named by `--allow-recipient` on that one send, which is for an email the owner asked for specifically.
 `--repo <owner/name>` picks the recipient from the `route` lines, so mail about each GitHub owner's repositories reaches the right owner address.
 Replies name their recipients explicitly and never reply to all.
-`bin/fm-agentmail-daily.sh` sends the Quarterdeck product email through this sender, with HTML and a plain-text alternative, only to the configured owner route for its repository.
-It accepts no arbitrary recipient or recipient exception and permits one successful daily email per home per local date, across repositories.
-Each date is reserved by exclusively creating its record before sending, so concurrent calls cannot both send.
-Only a definitive refusal (a local check before the API call, or an AgentMail 4xx with an error message) leaves it available for retry; a timeout, lost response, server error, interruption, or unrecordable success consumes it.
-Its header and `--help` own the arguments, sent-day record, result log, and test date override.
 `bin/fm-agentmail-send.sh --help` owns the exact options.
 
 ## Mail plane (.env)
@@ -4049,7 +4022,7 @@ FM_DATA_OVERRIDE=        # alternate data dir, mainly for tests
 FM_PROJECTS_OVERRIDE=    # alternate projects dir, mainly for tests
 FM_CONFIG_OVERRIDE=      # alternate config dir, mainly for tests
 FM_PROC_ROOT_OVERRIDE=   # alternate /proc root for Linux process-identity readers, mainly for tests
-FM_BACKEND=             # optional runtime backend override for new spawns; tmux/herdr/zellij/orca/cmux/paseo/rex/t3code/tern/paseo-agent support ship/scout spawns, codex-app is not accepted
+FM_BACKEND=             # optional runtime backend override for new spawns; tmux/herdr/zellij/orca/cmux/paseo/rex/t3code/tern support ship/scout spawns, codex-app is not accepted
 FM_T3CODE_ORIGIN=       # optional T3 Code server origin for bin/fm-t3-mcp.mjs login; the default is read from ~/.t3/userdata/server-runtime.json
 FM_TRACE_CONTEXT=       # optional trace-context override; see "Trace context propagation"
 FM_TASK_ID=             # internal task-worker marker fm-spawn.sh delivers to ship and scout environments, never set by hand; inherited primary hooks stand down, and bin/fm-test-run.sh refuses to execute in the repository primary checkout, while it is set

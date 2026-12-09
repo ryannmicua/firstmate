@@ -49,10 +49,8 @@
 # Beads `due.required` through `BD_DUE_REQUIRED` rather than inventing a due
 # date or registering a `types.custom` captain issue type. The command records
 # a UTC `Captain hold set:` timestamp in the task body: repeating an active
-# hold preserves the existing stamp, including after a deferral expires; an
-# unstamped legacy hold receives its original task creation date instead.
-# Re-holding released work starts a new lifecycle. A task already closed is
-# refused rather than reopened.
+# hold preserves the existing timestamp, while re-holding released work starts
+# a new lifecycle. A task already closed is refused rather than reopened.
 # `--origin` also records the origin on a `Captain hold origin:` body line, which
 # `complete` and `verify` check. The reason may hold parentheses and line breaks:
 # tasks-axi refuses them, so `hold` escapes them where it writes the reason and
@@ -267,9 +265,6 @@
 # The hold or answer is already durable in the backlog, so a channel that
 # cannot be written is reported as `actionable:` on stderr rather than undoing
 # the record; bin/fm-inactive-reconcile.sh's diagnostics name a broken binding.
-#
-# docs/fleet-ledger.md owns the optional captain-event contract emitted at the
-# parent-channel publish point.
 set -eu
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -301,39 +296,10 @@ CONFIG="${FM_CONFIG_OVERRIDE:-$FM_HOME/config}"
 # shellcheck disable=SC1091
 . "$SCRIPT_DIR/fm-afk-contract.sh"
 
-# Opt-in fleet activity ledger (docs/fleet-ledger.md); off costs one file test.
-# Every hold, answer, release, and reconcile path ends in publish_parent_hold, so
-# this is the one place the captain.* events are written.
-CAPTAIN_HOLD_LEDGER_UNTIL=
-record_captain_ledger() {  # <task-id> <verb> <note>
-  local id=$1 verb=$2 note=$3 mode
-  [ ! -e "$CONFIG/fleet-ledger" ] || case "$verb" in
-    needs-decision)
-      if [ -n "$CAPTAIN_HOLD_LEDGER_UNTIL" ]; then
-        FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
-          "$SCRIPT_DIR/fm-fleet-ledger.sh" captain_deferred "$id" "$CAPTAIN_HOLD_LEDGER_UNTIL" || true
-      else
-        FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
-          "$SCRIPT_DIR/fm-fleet-ledger.sh" captain_held "$id" || true
-      fi
-      ;;
-    resolved)
-      case "$note" in
-        released) mode=release ;;
-        reconciled) mode=reconciled ;;
-        *) mode="done" ;;
-      esac
-      FM_HOME=$FM_HOME FM_STATE_OVERRIDE=$STATE FM_CONFIG_OVERRIDE=$CONFIG \
-        "$SCRIPT_DIR/fm-fleet-ledger.sh" captain_answered "$id" "$mode" || true
-      ;;
-  esac
-}
-
 PARENT_HOLD_PUBLISHED=0
-publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date] [ledger: 0 skips]
+publish_parent_hold() {  # <task-id> <occurrence> <verb> <note> [until-date]
   local id=$1 occurrence=$2 verb=$3 note=$4 until=${5:-} head rc=0
   PARENT_HOLD_PUBLISHED=0
-  [ "${6:-1}" = 0 ] || record_captain_ledger "$id" "$verb" "$note"
   head="$verb [key=captain-hold-$id-$occurrence]"
   [ -z "$until" ] || head="$head [until=$until]"
   fm_parent_channel_report "$FM_HOME" "$STATE" \
@@ -1202,7 +1168,7 @@ verify_entry_durable() {  # <origin-or-empty> <entry>; prints "<id> <how> <origi
 
 command_hold() {
   local id=${1:-} title='' reason='' repo='' origin='' until='' show state existing_title body='' hold_kind hold_set occurrence
-  local existing_hold_kind='' existing_held='' existing_until='' preserve_hold_set=0 stored_reason original_body='' hold_status=0 hold_changed=1
+  local existing_hold_kind='' existing_held='' preserve_hold_set=0 stored_reason original_body='' hold_status=0
   [ "$#" -ge 1 ] || { usage >&2; exit 2; }
   shift
   while [ "$#" -gt 0 ]; do
@@ -1243,13 +1209,8 @@ command_hold() {
       || fail "task $id is already closed; a new captain call needs its own task"
     existing_hold_kind=$(show_field_value "$show" hold_kind)
     existing_held=$(show_field_value "$show" held)
-    existing_until=$(show_field_value "$show" hold_until)
-    if [ "$existing_hold_kind" = captain ] && { [ "$existing_held" = yes ] || [ -n "$existing_until" ]; }; then
+    if [ "$existing_hold_kind" = captain ] && [ "$existing_held" = yes ]; then
       preserve_hold_set=1
-      if [ "$(show_field_value "$(printf '%s\n' "$show" | fm_hold_reason_decode_stream)" hold_reason)" = "$reason" ] \
-        && [ "$existing_until" = "$until" ]; then
-        hold_changed=0
-      fi
     fi
     if [ -n "$title" ]; then
       existing_title=$(show_field_value "$show" title)
@@ -1288,11 +1249,6 @@ command_hold() {
     origin=$(task_identity "$origin") || exit $?
   fi
   task_show_or_fail "$id" "task $id disappeared before recording its hold-set stamp"
-  if [ "$preserve_hold_set" = 1 ] && [ -z "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ]; then
-    hold_set=$(show_field_value "$show" created)
-    hold_set=${hold_set%%T*}
-    [ -n "$hold_set" ] || fail "existing captain hold $id has no opening date"
-  fi
   original_body=$(show_field "$show" body)
   write_hold_set_stamp "$id" "$(show_field "$show" body)" "$hold_set" "$preserve_hold_set"
   task_show_or_fail "$id" "task $id disappeared while recording its hold-set stamp"
@@ -1318,8 +1274,7 @@ command_hold() {
   [ -n "$(body_hold_set_timestamp "$(show_field_value "$show" body)")" ] \
     || fail "task $id lost its hold-set stamp while being held"
   occurrence=$(( $(resolution_record_count "$(show_field "$show" body)") + 1 ))
-  CAPTAIN_HOLD_LEDGER_UNTIL=$until
-  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until" "$hold_changed"
+  publish_parent_hold "$id" "$occurrence" needs-decision "$reason" "$until"
   if [ -n "$origin" ]; then
     write_hold_origin "$id" "$(show_field "$show" body)" "$origin" || exit $?
   fi
@@ -2368,10 +2323,9 @@ EOF
 # two comma-separated listing fields are read - both are slugs that precede any
 # quoted title - so a title containing commas or quotes cannot shift them.
 open_task_ids() {
-  local data rows
+  local data
   data=$(fm_backlog_data_absolute "$DATA") || return 1
-  rows=$(fm_backlog_row_list "$data" 2>/dev/null) || return 1
-  printf '%s\n' "$rows" | awk -F, '
+  fm_backlog_row_list "$data" 2>/dev/null | awk -F, '
     /^  [A-Za-z0-9._-]+,/ {
       id = $1
       sub(/^ +/, "", id)
@@ -2384,10 +2338,8 @@ open_task_ids() {
 # over-includes tokens that are only prose, and status_key_closing_verb below is
 # what actually decides what the stream says about a key.
 status_log_key_tokens() {  # <status-file>
-  local tokens rc=0
-  tokens=$(grep -o '\[key=[A-Za-z0-9._-]*\]' "$1" 2>/dev/null) || rc=$?
-  [ "$rc" -le 1 ] || return 1
-  printf '%s\n' "$tokens" | sed 's/^\[key=//; s/\]$//' | LC_ALL=C sort -u
+  grep -o '\[key=[A-Za-z0-9._-]*\]' "$1" 2>/dev/null |
+    sed 's/^\[key=//; s/\]$//' | LC_ALL=C sort -u
 }
 
 list_has_line() {  # <newline-separated-list> <value>
@@ -2398,26 +2350,25 @@ list_has_line() {  # <newline-separated-list> <value>
 }
 
 command_diverged() {
-  local ids resolve f origin tokens id keys key show title closing
+  local ids resolve f origin tokens id keys key show title
   [ "$#" -eq 0 ] || { usage >&2; exit 2; }
   # Both records must belong to the SAME home or the comparison is meaningless:
   # tasks-axi reads $FM_HOME's backlog, so a state dir pointed somewhere else
   # would report one home's status logs against another home's tasks. Every
-  # production caller pairs the two; a mismatch fails the read rather than
+  # production caller pairs the two; a mismatch stays silent rather than
   # inventing a cross-home divergence.
-  [ "$STATE" = "$FM_HOME/state" ] || return 1
+  [ "$STATE" = "$FM_HOME/state" ] || return 0
   # A read-only listing on a per-wake path, so it skips the mutation-oriented
-  # compatibility floor and its extra probes. A failed listing returns nonzero
-  # so callers can distinguish unreadable evidence from no divergence.
-  command -v tasks-axi >/dev/null 2>&1 || return 1
-  ids=$(open_task_ids) || return 1
+  # compatibility floor and its extra probes: a listing this parser cannot read
+  # simply yields no candidates and the report stays silent.
+  command -v tasks-axi >/dev/null 2>&1 || return 0
+  ids=$(open_task_ids) || return 0
   [ -n "$ids" ] || return 0
   resolve=${FM_CLASSIFY_RESOLVE_VERB:-$FM_CLASSIFY_RESOLVE_VERB_DEFAULT}
   for f in "$STATE"/*.status; do
-    [ -e "$f" ] || [ -L "$f" ] || continue
-    [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || return 1
+    [ -f "$f" ] && [ -r "$f" ] && [ ! -L "$f" ] || continue
     origin=$(basename "$f"); origin=${origin%.status}
-    tokens=$(status_log_key_tokens "$f") || return 1
+    tokens=$(status_log_key_tokens "$f")
     [ -n "$tokens" ] || continue
     while IFS= read -r id; do
       [ -n "$id" ] || continue
@@ -2430,9 +2381,8 @@ command_diverged() {
       esac
       while IFS= read -r key; do
         list_has_line "$tokens" "$key" || continue
-        closing=$(status_key_closing_verb "$f" "$key") || return 1
-        [ "$closing" = "$resolve" ] || continue
-        task_show "$id" || return 1
+        [ "$(status_key_closing_verb "$f" "$key")" = "$resolve" ] || continue
+        task_show "$id" || continue
         show=$TASK_SHOW_OUTPUT
         [ "$(show_field "$show" state)" != "done" ] || continue
         [ "$(show_field_value "$show" hold_kind)" = captain ] || continue

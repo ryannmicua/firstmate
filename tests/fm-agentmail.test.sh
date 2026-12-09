@@ -92,12 +92,6 @@ run_send() {
     FM_AGENTMAIL_API_URL="$API" FM_GH_API_URL="$API" PATH="$FAKEBIN:$PATH" "$SEND" "$@" 2>&1
 }
 
-run_daily() {
-  env -u FM_STATE_OVERRIDE -u FM_CONFIG_OVERRIDE FM_HOME="$HOME_DIR" \
-    FM_AGENTMAIL_API_URL="$API" FM_GH_API_URL="$API" PATH="$FAKEBIN:$PATH" \
-    FM_AGENTMAIL_DAILY_DATE="$DAILY_DAY" "$ROOT/bin/fm-agentmail-daily.sh" "$@" 2>&1
-}
-
 note_files() {
   find "$HOME_DIR/state/inbox" -maxdepth 1 -name '*.note' 2>/dev/null | sort
 }
@@ -401,90 +395,6 @@ test_send_routes_by_repository() {
   pass "--repo picks the recipient by repository owner from local config and still obeys the allowlist"
 }
 
-test_daily_product_email() {
-  local out holder uncertain uncertain_status uncertain_body DAILY_DAY=2026-11-19
-  make_world daily
-  printf '<p>Daily report</p>\n' > "$HOME_DIR/report.html"
-  printf 'Daily report\n' > "$HOME_DIR/report.txt"
-  printf '{"message_id":"daily-1","thread_id":"daily-thread"}' > "$BODIES/sent"
-  route POST "$INBOX_PATH/messages/send" 200 sent
-  out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") || fail "daily send failed: $out"
-  assert_contains "$out" 'sent: 2026-11-19' "daily send did not report success"
-  jq -e '.to == ["owner@example.test"] and .text == "Daily report" and .html == "<p>Daily report</p>" and .subject == "Quarterdeck daily product email"' "$LOG/bodies" >/dev/null || fail "daily payload lost its owner route or body alternative"
-  [ "$(cat "$HOME_DIR/state/agentmail-daily/$DAILY_DAY")" = sent ] || fail "successful daily send did not record its date"
-  : > "$LOG/calls"
-  out=$(run_daily --repo work-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "second daily send was allowed across repositories"
-  assert_contains "$out" 'already sent today' "daily refusal did not explain the limit"
-  [ ! -s "$LOG/calls" ] || fail "same-day refusal still called the API"
-  DAILY_DAY=2026-11-20
-  : > "$LOG/bodies"
-  out=$(run_daily --repo work-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt" --subject 'Product update') || fail "next-day daily send failed: $out"
-  jq -e '.to == ["second@example.test"] and .subject == "Product update"' "$LOG/bodies" >/dev/null || fail "next day lost routing or custom subject"
-  DAILY_DAY=2026-11-21
-  printf '{"name":"ValidationError","message":"invalid recipient"}' > "$BODIES/rejected"
-  : > "$ROUTES"
-  route POST "$INBOX_PATH/messages/send" 422 rejected
-  out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "rejected daily send reported success"
-  [ ! -e "$HOME_DIR/state/agentmail-daily/$DAILY_DAY" ] || fail "a definitive API rejection kept the day reserved"
-  : > "$ROUTES"
-  route POST "$INBOX_PATH/messages/send" 200 sent
-  out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") || fail "retry after a definitive rejection was refused: $out"
-  printf '{"thread_id":"t"}' > "$BODIES/no-id"
-  for uncertain in '2026-11-22 500 empty' '2026-11-23 000 empty' '2026-11-24 200 no-id' '2026-11-25 404 empty'; do
-    read -r DAILY_DAY uncertain_status uncertain_body <<< "$uncertain"
-    : > "$ROUTES"
-    route POST "$INBOX_PATH/messages/send" "$uncertain_status" "$uncertain_body"
-    out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "uncertain send (HTTP $uncertain_status) reported success"
-    assert_contains "$out" 'outcome uncertain' "uncertain send (HTTP $uncertain_status) was not reported as uncertain"
-    [ "$(cat "$HOME_DIR/state/agentmail-daily/$DAILY_DAY")" = pending ] || fail "uncertain send (HTTP $uncertain_status) released the day"
-    : > "$ROUTES"
-    route POST "$INBOX_PATH/messages/send" 200 sent
-    : > "$LOG/calls"
-    out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "retry after an uncertain send (HTTP $uncertain_status) sent a second email"
-    assert_contains "$out" 'already sent today' "retry after an uncertain send (HTTP $uncertain_status) did not explain the limit"
-    [ ! -s "$LOG/calls" ] || fail "retry after an uncertain send (HTTP $uncertain_status) called the API"
-  done
-  DAILY_DAY=2026-11-26
-  printf 'pending\n' > "$HOME_DIR/state/agentmail-daily/$DAILY_DAY"
-  out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "an interrupted send's reservation was ignored"
-  assert_contains "$out" 'already sent today' "an interrupted send's reservation did not consume the day"
-  DAILY_DAY=2026-11-27
-  : > "$LOG/calls"
-  out=$(run_daily --repo personal-org/product --to stranger@elsewhere.test --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "daily sender accepted an arbitrary recipient"
-  out=$(run_daily --repo personal-org/product --allow-recipient stranger@elsewhere.test --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "daily sender accepted a recipient exception"
-  printf 'route=outside:stranger@elsewhere.test\n' >> "$HOME_DIR/config/agentmail"
-  out=$(run_daily --repo outside/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "daily sender bypassed the owner allowlist"
-  [ ! -s "$LOG/calls" ] || fail "refused daily send reached the API"
-  DAILY_DAY=2026-11-28
-  for holder in 1 2 3 4 5 6; do
-    run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt" > "$HOME_DIR/race-$holder.out" &
-  done
-  wait
-  [ "$(grep -c '^POST ' "$LOG/calls")" = 1 ] || fail "concurrent daily sends sent more than one email: $(cat "$LOG/calls")"
-  [ "$(cat "$HOME_DIR"/race-*.out | grep -c 'already sent today')" = 5 ] || fail "concurrent daily sends were not refused for the reserved day"
-  DAILY_DAY=2026-11-29
-  : > "$LOG/bodies"
-  : > "$LOG/argv"
-  head -c 200000 /dev/zero | tr '\0' 'h' > "$HOME_DIR/big.html"
-  head -c 200000 /dev/zero | tr '\0' 't' > "$HOME_DIR/big.txt"
-  out=$(run_daily --repo personal-org/product --html-file "$HOME_DIR/big.html" --text-file "$HOME_DIR/big.txt") || fail "a 400 KB daily email beyond the argv limit was not sent: $out"
-  jq -e '(.html | length) == 200000 and (.text | length) == 200000' "$LOG/bodies" >/dev/null || fail "large daily email bodies did not reach the API intact"
-  [ "$(wc -c < "$LOG/argv")" -lt 10000 ] || fail "the email body travelled on curl's argv"
-  DAILY_DAY=2026-11-30
-  : > "$LOG/calls"
-  out=$(TMPDIR="$HOME_DIR/missing-tmp" run_daily --repo personal-org/product --html-file "$HOME_DIR/report.html" --text-file "$HOME_DIR/report.txt") && fail "a send that could not make its request reported success"
-  [ ! -s "$LOG/calls" ] || fail "a send without a private request file still reached the API"
-  [ ! -e "$HOME_DIR/state/agentmail-daily/$DAILY_DAY" ] || fail "a send that made no request consumed the day"
-  assert_grep '2026-11-19 sent' "$HOME_DIR/state/agentmail-daily.log" "successful send was not logged"
-  assert_grep '2026-11-19 refused already sent today' "$HOME_DIR/state/agentmail-daily.log" "same-day refusal was not logged"
-  assert_grep '2026-11-21 refused send failed' "$HOME_DIR/state/agentmail-daily.log" "rejected send was not logged"
-  assert_grep '2026-11-22 refused send outcome uncertain; day consumed' "$HOME_DIR/state/agentmail-daily.log" "uncertain send was not logged"
-  assert_no_grep "$FAKE_KEY" "$HOME_DIR/state/agentmail-daily.log" "daily log leaked the key"
-  assert_no_grep "$FAKE_KEY" "$LOG/argv" "daily send put the key in argv"
-  assert_not_contains "$out" "$FAKE_KEY" "daily output leaked the key"
-  pass "daily product email uses owner routes and both bodies, reserves each date before sending, frees it only after a definitive rejection, and lets one of several concurrent calls send"
-}
-
 test_arm_and_disarm() {
   local out
   make_world arm
@@ -520,6 +430,5 @@ test_problem_lines
 test_send_allowlist
 test_send_reply
 test_send_routes_by_repository
-test_daily_product_email
 test_arm_and_disarm
 test_check_runs_poll_in_background

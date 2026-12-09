@@ -63,9 +63,7 @@
 #     hints.open_decisions is the keyed open-decision set returned by
 #     fm-classify-lib.sh's authoritative status_open_decisions fold and reconciled
 #     against current_state; hints.pending_decision and hints.blocked_event are
-#     booleans derived from that set. Each entry also carries opened_epoch, the
-#     opening line's [at=<epoch>] stamp (status_open_decisions_at), or null when
-#     that line has none.
+#     booleans derived from that set.
 #     endpoint.exists is the cheap local backend endpoint-presence read.
 #     endpoint.agent_alive is populated for local secondmates only, where it is
 #     useful return-channel supervision data; remote secondmates use "unknown"
@@ -730,7 +728,7 @@ prefetch_task_observations() {  # <meta> <id>
   # The whole-stream open-decision fold costs time proportional to the task's
   # status history, so it runs here while the bounded current-state read is
   # still outstanding rather than after every read has finished.
-  status_open_decisions_at "$status_capture" "$kind" > "$open_file" || current_rc=1
+  status_open_decisions "$status_capture" "$kind" > "$open_file" || current_rc=1
   [ -z "$current_pid" ] || wait "$current_pid" || current_rc=1
   # All mutable observations must belong to the metadata generation captured in
   # the manifest. If teardown/relaunch raced any read, discard the whole sample.
@@ -883,10 +881,8 @@ task_json_row() {  # <captured-meta> <id>
   fi
   open_decisions_json=$(printf '%s' "$open_decisions_tsv" | jq -R -s '
     [ splits("\n") | select(length > 0)
-      | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)\t(?<at>[0-9]*)$")?)
-      | select(. != null)
-      | .opened_epoch = (if .at == "" then null else (.at | tonumber) end)
-      | del(.at) ]')
+      | (capture("^(?<key>[^\t]*)\t(?<verb>[^\t]*)\t(?<summary>.*)$")?)
+      | select(. != null) ]')
   pending_decision=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "needs-decision") then 1 else 0 end')
   blocked_event=$(printf '%s' "$open_decisions_json" | jq 'if any(.[]; .verb == "blocked") then 1 else 0 end')
 
@@ -1078,8 +1074,7 @@ secondmate_home_summary_json() {  # <backlog-json-file> <tasks-json-file>
              question:(.title + ": " + .hold_reason),
             hold_until:(.hold_until // null),
             hold_bucket:(.hold_bucket // null),
-            hold_age_days:(.hold_age_days // null),
-            source:"backlog"} ]) as $captain_holds_all
+            hold_age_days:(.hold_age_days // null),source:"backlog"} ]) as $captain_holds_all
     | ([ $backlog.records[]? | select(landed_record)
          | {id:(.id | trunc(120)),title:(.title | trunc(120)),
             kind:((.kind // null) | if . == null then null else trunc(40) end),

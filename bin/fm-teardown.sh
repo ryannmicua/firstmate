@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tear down a finished task: return the treehouse worktree, archive the Orca or
-# Paseo agent provider-owned worktree, or retire a secondmate home; kill the recorded runtime endpoint,
+# Tear down a finished task: return the treehouse worktree, release the Orca
+# worktree, or retire a secondmate home; kill the recorded runtime endpoint,
 # clear volatile state, and transition this home's backlog item for ship and
 # scout tasks before reporting success (a secondmate teardown transitions none,
 # since secondmates are not backlog items), then refresh/prune the project's
@@ -125,13 +125,7 @@
 # - or a version 1 attempt whose workspace is still present or unreadable - may
 # name a live quarantined space and is retained for that sweep.
 # data/<id>/ is deliberately left in place: a successor spawn reads brief.md
-# from it. Handled steering-inbox .msg files are archived byte-for-byte to
-# $DATA/<id>/steers/ before the inbox is removed. For a secondmate, the archive
-# instead lives in the surviving parent home's $FM_HOME/data/<id>/steers/,
-# and archiving precedes deletion of the secondmate home, including --force.
-# An identical archived copy is reused on retry; a differing file at the same
-# name is preserved and the new copy takes a numbered suffix. Archive failure
-# stops teardown before inbox or secondmate-home deletion.
+# from it.
 # Worktree-slot ownership (teardown-slot-collision): a treehouse pool slot is
 # reused across tasks, so a stale, duplicated, or drifted worktree= record can
 # name a slot a DIFFERENT live task now holds. Cleanup kills every process under
@@ -193,9 +187,6 @@
 # Orca tasks use the same safety checks, then close the recorded terminal and
 # remove the recorded worktree through `orca worktree rm`; teardown never guesses
 # an Orca target from ambient CLI state.
-# paseo-agent tasks use the same safety checks, then archive the recorded agent and
-# its separately durable workspace through the adapter; teardown never returns
-# or raw-deletes the provider-owned worktree.
 # A Herdr presentation journal never authorizes cleanup. Teardown still closes
 # only the exact task pane from ordinary endpoint metadata and never calls
 # `workspace close`. It retires the non-authoritative journal only when a
@@ -3745,7 +3736,7 @@ cleanup_firstmate_home_children() {
       "$sub_state/$child_id.cursor-session" "$sub_state/$child_id.reconcile-nudged" \
       "$sub_state/$child_id.claude-settings.json" "$sub_state/$child_id.devin-config.json" \
       "$sub_state/$child_id.polytoken-busy.sh" \
-      "$sub_state/.$child_id.branch-outcome-index" "$sub_state/.$child_id.captain-repeat"
+      "$sub_state/.$child_id.branch-outcome-index"
     rm -rf "$sub_state/$child_id.kiro-home"
     chmod u+w "$sub_state/$child_id.git-hooks" 2>/dev/null || true
     rm -rf "$sub_state/$child_id.git-hooks" "$sub_state/$child_id.push-guard" \
@@ -4157,11 +4148,6 @@ if [ "$BACKEND" = orca ] && [ "$KIND" != secondmate ]; then
       || { endpoint_close_refusal "$ID" "$BACKEND" "$T" 0; exit 1; }
   fi
   fm_backend_remove_worktree "$BACKEND" "$ORCA_WORKTREE_ID"
-elif [ "$BACKEND" = paseo-agent ] && [ "$KIND" != secondmate ]; then
-  # paseo-agent owns the isolated worktree. Do not return it through Treehouse or
-  # delete its branch here; archive the agent and its separately durable
-  # workspace record below.
-  :
 elif [ "$KIND" != secondmate ] && ! teardown_owns_worktree; then
   :
 elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
@@ -4209,10 +4195,7 @@ elif [ -d "$WT" ] && [ "$KIND" != secondmate ]; then
   fi
 fi
 
-if [ "$BACKEND" = paseo-agent ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then
-  fm_backend_kill "$BACKEND" "$T" "$(meta_value "$META" paseo_workspace_id)" \
-    || { endpoint_close_refusal "$ID" "$BACKEND" "$T" 0; exit 1; }
-elif [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then
+if [ "$BACKEND" = rex ] && [ "$KIND" = secondmate ] && [ "$TEARDOWN_WINDOWLESS" != 1 ]; then
   ( unset FM_ROOT_OVERRIDE; FM_HOME="$HOME_PATH" FM_ROOT="$HOME_PATH" STATE="$HOME_PATH/state" \
     fm_backend_kill "$BACKEND" "$T" "" "fm-$ID" ) \
     || endpoint_close_refusal "$ID" "$BACKEND" "$T" 1 || exit 1
@@ -4233,33 +4216,6 @@ if [ "$KIND" != secondmate ]; then
     exit 1
   fi
 fi
-archive_handled_steers() {
-  local handled="$STATE/$ID.inbox/handled" dest_dir="$DATA/$ID/steers" src base dest n
-  if [ "$KIND" = secondmate ]; then
-    dest_dir="$FM_HOME/data/$ID/steers"
-  fi
-  [ -d "$handled" ] || return 0
-  for src in "$handled"/*.msg; do
-    [ -f "$src" ] || continue
-    base=${src##*/}
-    mkdir -p "$dest_dir" || return 1
-    dest="$dest_dir/$base"
-    n=0
-    while [ -e "$dest" ]; do
-      cmp -s "$src" "$dest" && continue 2
-      n=$((n + 1))
-      dest="$dest_dir/$base.$n"
-    done
-    if ! { cp -p "$src" "$dest.tmp.$$" && cmp -s "$src" "$dest.tmp.$$" && mv "$dest.tmp.$$" "$dest"; }; then
-      rm -f "$dest.tmp.$$"
-      return 1
-    fi
-  done
-}
-archive_handled_steers || {
-  echo "error: could not archive handled steers for $ID; leaving the inbox in place" >&2
-  exit 1
-}
 teardown_export_records "$STATE" "$ID" || exit 1
 if [ "$KIND" = secondmate ]; then
   [ -n "$HOME_PATH" ] || HOME_PATH=$WT
@@ -4326,11 +4282,10 @@ rm -f "$STATE/$ID.turn-ended" "$STATE/$ID.progress" \
   "$STATE/$ID.control-relaunch.brief-prior" "$STATE/$ID.control-relaunch.note" \
   "$STATE/$ID.reconcile-nudged" "$STATE/$ID.gemini-settings.json" \
   "$STATE/$ID.claude-settings.json" "$STATE/$ID.devin-config.json" \
-  "$STATE/$ID.paseo-env" \
   "$STATE/$ID.polytoken-busy.sh" "$STATE/$ID.pr-register-refused" \
   "$STATE/$ID.review-park" "$STATE/.review-park-closed-$ID" \
   "$STATE/$ID.pr-register-timed-out" \
-  "$STATE/.$ID.branch-outcome-index" "$STATE/.parked-gate-wake-$ID" "$STATE/.$ID.captain-repeat" \
+  "$STATE/.$ID.branch-outcome-index" "$STATE/.parked-gate-wake-$ID" \
   "$STATE/.secondmate-relaunch-$ID" "$STATE/.secondmate-relaunch-bound-$ID"
 # kiro's per-task home is a directory (its relocated KIRO_HOME holds the hook
 # agent config, the trust setting, and this task's sessions), so it needs a
@@ -4339,8 +4294,6 @@ rm -rf "$STATE/$ID.kiro-home"
 # The steering inbox (bin/fm-task-inbox-lib.sh) is runtime state for the
 # retired endpoint; teardown only runs after landing is confirmed, so any
 # leftover unhandled steer here is moot rather than unlanded work.
-# Handled-steer preservation is owned by this script's header and performed
-# by archive_handled_steers before secondmate-home deletion above.
 # state/<id>.git-hooks is the spawn-owned commit-msg strip directory, left
 # read-only by its installer, and state/<id>.push-guard is a forge=external
 # task's read-only push guard record (bin/fm-git-push-guard.sh).

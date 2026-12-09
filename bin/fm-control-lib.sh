@@ -34,8 +34,7 @@
 #   3. Per-backend capability: which named keys a runtime backend can deliver,
 #      whether the backend has a recovery-grade agent-state classifier
 #      (bin/fm-backend.sh's fm_backend_agent_state) able to PROVE that an agent
-#      stopped (or, for paseo-agent, an adapter-owned native stop/status proof),
-#      and whether it supports exit and relaunch. These read the
+#      stopped, and whether it supports exit and relaunch. These read the
 #      backend's answers in bin/fm-backend.sh's capability table
 #      (fm_backend_capability). A verb whose postcondition cannot be proven on
 #      the recorded backend is refused rather than performed blind.
@@ -525,9 +524,6 @@ fm_control_endpoint_absence_verdict() {  # <backend> <target> [meta]
         missing) printf 'gone\t' ;;
         *) printf 'unproven\tthe Rex server the task was created on could not be reached from here, or its block could not be classified' ;;
       esac
-      ;;
-    paseo-agent)
-      printf 'unproven\tPaseo agent status is not an endpoint-absence proof; use its native stop/status path instead'
       ;;
     t3code)
       # A T3 `missing` is the server's own answer (an archived thread or an
