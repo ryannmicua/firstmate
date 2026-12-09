@@ -1,12 +1,8 @@
---- selected repository ---
-fm-repo-identity: notice: gh-bot-identity is not installed; using the built-in list /tmp/fm-identity-live4.WfUmFa/home/config/github-identity-repos
-bot
---- gh --repo bot selection ---
-GH_HOST=github.com GH_TOKEN=ghp_LiveSyntheticToken0001 args=pr view 4 --repo acme/widget 
---- enterprise host stays owner ---
-GH_HOST=github.com GH_TOKEN=owner-session args=api --hostname ghe.example repos/acme/widget 
---- positional repo-looking argument stays owner ---
-GH_HOST=github.com GH_TOKEN=owner-session args=pr view repos/acme/widget 
---- real git credential fill ---
-username=x-access-token
-password=ghp_LiveSyntheticToken0001
+Live per-repository identity routing evidence
+
+- `bin/fm-repo-identity.sh which`: ryannmicua/firstmate=bot; adventistasia/rms-cares=bot; example/unlisted=owner.
+- Git credential protocol: firstmate returned a bot token; synthetic unlisted repository returned the synthetic owner token. Tokens were classified without printing either value.
+- Real Git in a disposable repository: `git ls-remote --get-url origin` resolved a source remote through `url.*.insteadOf` to `https://github.com/ryannmicua/firstmate.git`.
+- Real Git with two fetch URLs that resolve to different repositories: the service shim warned that destinations differ and selected the owner path.
+- Real `gh` through the service shim, using a disposable HTTPS API emulator: `gh pr create --repo synthetic-unlisted-owner/nonexistent-repo ... --body 'reference https://github.com/ryannmicua/firstmate/pull/36'` sent one synthetic POST with the owner marker authorization; the shim emitted no bot-token fallback warning. The emulator returned 404 after recording the request, and no request went to GitHub.
+- Real `gh` through the service shim: `auth token --hostname ghe.invalid --no-refresh` returned the synthetic enterprise-owner token.
