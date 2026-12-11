@@ -38,8 +38,8 @@ The unauthenticated failure mode was not observed, so treat any auth prompt or r
 
 ## Detection
 
-Detected by ancestry alone: `../../../../../bin/fm-harness.sh` matches the anchored process names `agy` and `antigravity`, never `*agy*` or `*antigravity*`.
-The process name `exe` (agy's Linux command-sandbox init) counts as agy only when argv[0] has the basename `agy` or sits under a path component named exactly `antigravity-cli`; `../../../../../bin/fm-agy-process-lib.sh` owns that rule for detection, the session lock, and liveness.
+Detected by ancestry alone; `../../../../../bin/fm-agy-process-lib.sh` owns the shared process identity rule for harness detection, session locks, and liveness: `agy` and `antigravity` are exact names, while the generic sandbox-init name `exe` counts only with agy CLI evidence in argv[0].
+Unrelated names such as `*agy*` and `*antigravity*` remain unmatched.
 No environment marker is promoted: `AGENT=1` observed on a live TUI is an inherited launcher value, not an agy identity, and agy does not clear an inherited `CLAUDECODE` - but a structural agy ancestor now outranks that retained marker, which `../../../../../bin/fm-harness.sh` decides without depending on the spawn's own launch-boundary marker clearing.
 agy is included in the session-lock name vocabulary in `../../../../../bin/fm-session-lock-lib.sh`, allowing an agy session to hold a home session lock.
 
