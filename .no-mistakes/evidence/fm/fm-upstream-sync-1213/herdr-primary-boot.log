@@ -1,0 +1,1 @@
+Lab attempt: bin/fm-herdr-lab.sh name bootcheck; prepare succeeded and recorded the default fleet tripwire. provision refused with: tripwire already exists for this session. No lab session was created. Guarded teardown verified the lab session was absent. Disposable lab home/state removed.
