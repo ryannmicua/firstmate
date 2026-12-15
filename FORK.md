@@ -66,7 +66,7 @@ A change that needs one is an upstream proposal, or a ledger row here while it i
 
 ## Syncing from upstream
 
-Check upstream daily and merge any new commits by merge, not rebase.
+Check upstream daily from the operator home, then merge any new commits by merge, not rebase.
 Rebasing would rewrite the published default branch that homes fast-forward to.
 
 1. Keep a remote named `kunchenguid` for the original project on the checkout: `git remote add kunchenguid https://github.com/kunchenguid/firstmate`, then `git fetch kunchenguid`.
