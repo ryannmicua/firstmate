@@ -1,0 +1,6 @@
+#!/bin/sh
+if [ "$1" = --version ]; then echo 'quota-axi 0.1.51'; exit; fi
+printf '%s\n' "$@" > "$QUOTA_ARGS"
+cat <<'JSON'
+{"schemaVersion":5,"providers":[{"provider":"codex","quotaSemantics":{"status":"known","effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":1,"runway":{"status":"exhausted_now"}}]}},{"provider":"claude","quotaSemantics":{"status":"known","effectiveAvailability":[{"scope":"all_models","status":"known","effectivePercentRemaining":50,"runway":{"status":"through_reset"}}]}}]}
+JSON
