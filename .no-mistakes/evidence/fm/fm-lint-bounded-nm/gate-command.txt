@@ -1,0 +1,2 @@
+fm-lint invoked: required_bounds=1 jobs=1 argc=0
+Pi primary typecheck invoked
