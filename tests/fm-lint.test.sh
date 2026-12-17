@@ -3,7 +3,7 @@
 #
 # bin/fm-lint.sh is the single owner invoked by CI
 # (.github/workflows/ci.yml) and by the pre-push gate (.no-mistakes.yaml
-# commands.lint). CI and the local gate deliberately select different roots;
+# commands.lint, run under required bounds). CI and the local gate deliberately select different roots;
 # bin/fm-lint.sh owns their analysis modes, memory fallback, configuration,
 # and tool versions.
 # Regression origin: with no commands.lint configured, the local no-mistakes
@@ -150,6 +150,35 @@ SH
 pinned_ready() {
   command -v shellcheck >/dev/null 2>&1 || return 1
   [ "$(shellcheck --version | awk '/^version:/ {print $2; exit}')" = "$REQUIRED" ]
+}
+
+test_gate_lint_command_runs_lint_under_required_bounds() {
+  command -v ruby >/dev/null 2>&1 \
+    || fail "ruby is required to parse .no-mistakes.yaml for this contract"
+  local cmd tmp
+  cmd=$(ruby -ryaml -e 'puts YAML.load_file(ARGV[0]).dig("commands", "lint")' "$ROOT/.no-mistakes.yaml") \
+    || fail "failed to parse .no-mistakes.yaml as YAML"
+  [ -n "$cmd" ] || fail "commands.lint is not configured in .no-mistakes.yaml"
+  tmp=$(mktemp -d "${TMPDIR:-/tmp}/fm-lint-gate.XXXXXX")
+  mkdir -p "$tmp/bin" "$tmp/tests"
+  cat > "$tmp/bin/fm-lint.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'lint bounds=%s jobs=%s args=%s\n' "${FM_LINT_REQUIRE_BOUNDS:-}" "${FM_LINT_JOBS:-}" "$*"
+SH
+  cat > "$tmp/tests/fm-pi-primary-types.test.sh" <<'SH'
+#!/usr/bin/env bash
+printf 'types ran\n'
+SH
+  chmod +x "$tmp/bin/fm-lint.sh"
+  local out rc=0
+  out=$(cd "$tmp" && bash -c "$cmd" 2>&1) || rc=$?
+  rm -rf "$tmp"
+  [ "$rc" -eq 0 ] || fail "the gate lint command exited $rc: $out"
+  case "$out" in
+    *"lint bounds=1 jobs=1 args="*"types ran"*) ;;
+    *) fail "the gate lint command must run fm-lint.sh with FM_LINT_REQUIRE_BOUNDS=1 FM_LINT_JOBS=1 then the type check; got: $out" ;;
+  esac
+  pass "the no-mistakes gate runs lint under required bounds, one root at a time"
 }
 
 test_now_ms_accepts_any_decimal_separator() {
@@ -2445,6 +2474,7 @@ SH
   pass "seeded dispatcher, adapter, production-owner, and test-local diagnostics preserve parity"
 }
 
+test_gate_lint_command_runs_lint_under_required_bounds
 test_now_ms_accepts_any_decimal_separator
 test_help_reports_the_complete_interface
 test_list_files_reports_the_shell_inventory
