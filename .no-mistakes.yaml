@@ -29,11 +29,20 @@ document:
 # Invocation wiring is asserted by `tests/fm-lint.test.sh` and
 # `tests/fm-lint-workflows.test.sh`.
 #
+# The gate runs lint under the same enforced per-root envelope CI uses
+# (FM_LINT_REQUIRE_BOUNDS=1: wall deadline and address-space limit per
+# ShellCheck process, refusing to run uncapped when they cannot be enforced),
+# so a runaway root fails by name instead of reaching the no-mistakes service
+# memory cap (MemoryHigh=20G, MemoryMax=24G on rgm-dev-00). FM_LINT_JOBS=1
+# matches CI's one-root-at-a-time shape: two workers at the default 12 GiB
+# per-root limit could together approach the 20G MemoryHigh throttle.
+# Changed-file selection stays context-selected; CI partitioning is not used.
+#
 # Strict dual-SDK compilation belongs to this compiler-owning phase, not Test.
 # The existing type-regression owner also runs in the required portable CI lane.
 # Keep commands.test absent; the firstmate-coding-guidelines skill owns this policy.
 commands:
-  lint: 'bin/fm-lint.sh && bash tests/fm-pi-primary-types.test.sh'
+  lint: 'FM_LINT_REQUIRE_BOUNDS=1 FM_LINT_JOBS=1 bin/fm-lint.sh && bash tests/fm-pi-primary-types.test.sh'
 
 # Publish each run's test evidence to the orphan no-mistakes/evidence branch linked from the PR.
 # The evidence is not committed to the feature or default branch.
