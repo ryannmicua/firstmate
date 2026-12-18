@@ -865,11 +865,9 @@ ship_awaiting_landing() (  # <meta> <id> <current-json>
   esac
   fm_pr_url_parse "$url" || return 1
   # Receipt parsing sets FM_PR_* too. Keep the current identity for the marker check.
-  # shellcheck disable=SC2031 # backlog_json sources the PR library in its own subshell; these reads are in this function.
   if ( fm_pr_poll_retirement_receipt_valid "$STATE" "$id" && [ "$FM_PR_RETIRE_URL" = "$url" ] ); then
     return 1
   fi
-  # shellcheck disable=SC2031
   ! fm_pr_poll_merge_already_notified "$STATE" "$id" \
     "$FM_PR_PROVIDER" "$FM_PR_HOST" "$FM_PR_PATH" "$FM_PR_NUMBER"
 )
