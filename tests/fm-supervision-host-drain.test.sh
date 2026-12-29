@@ -634,7 +634,7 @@ test_ack_line_counts_the_outcomes_a_filter_would_hide() {
   assert_re '^WAKE_ACK_REQUIRED: branch-outcomes=2 \(full reader: bin/fm-branch-outcome\.sh list\)\. After handling completes run '"$root_re"'/fm-wake-drain\.sh --ack-through [0-9]+ --recovery-generation [A-Za-z0-9._-]+$' \
     <(printf '%s\n' "$ack") "a queued wake's acknowledgement line must count the routine and captain outcomes before they are marked read"
   # shellcheck disable=SC2086 # the printed command's arguments split on spaces
-  FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" ${ack##* run $ROOT/bin/fm-wake-drain.sh } >/dev/null 2>&1 \
+  FM_HOME="$home" "$ROOT/bin/fm-wake-drain.sh" ${ack##* run "$ROOT"/bin/fm-wake-drain.sh } >/dev/null 2>&1 \
     || fail "the counted acknowledgement command was refused: $ack"
 
   FM_HOME="$home" "$ROOT/bin/fm-branch-outcome.sh" append --task gamma --verdict routine --summary 'rebased again' >/dev/null \
