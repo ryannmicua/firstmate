@@ -71,19 +71,24 @@ SH
 chmod +x "$PROJECT/bin/tool-logger.sh"
 
 mkdir -p "$HOME_DIR/state" "$HOME_DIR/config" "$HOME_DIR/data"
+# This scenario exercises the Stop-owned arm in isolation. Claude homes run
+# the supervision host by default, so opt it out here to keep its arm cycles
+# out of the Stop-hook count below.
+: > "$HOME_DIR/config/supervision-host-off"
 printf 'project=fixture\nwindow=fixture\nbackend=tmux\n' > "$HOME_DIR/state/task.meta"
 # A numeric pid above the supported OS pid range is a demonstrably dead prior
 # harness owner under fm_harness_pid_alive, matching the reproduced incident.
 printf '9999999\n' > "$HOME_DIR/state/.lock"
 
 # Rapid-death arm fixture: started plus an immediate actionable reason, the
-# exact spent-Stop edge shape. Runs 1-2 close actionable; run 3 closes clean so
-# a misbehaving session can never loop forever.
+# exact spent-Stop edge shape. Each actionable close starts a handling
+# successor, so runs 1-4 cover two Stop-owned wake cycles; run 5 closes clean
+# so a misbehaving session can never loop forever.
 cat > "$PROJECT/bin/fm-watch-arm.sh" <<'SH'
 #!/usr/bin/env bash
 N=$(cat "$FM_HOME/state/arm-count" 2>/dev/null || echo 0); N=$((N+1)); echo "$N" > "$FM_HOME/state/arm-count"
 echo "arm-run=$N pid=$$" >> "$FM_HOME/state/arm-ran"
-if [ "$N" -ge 3 ]; then
+if [ "$N" -ge 5 ]; then
   rm -f "$FM_HOME/state/task.meta"
   printf 'watcher: attached pid=%s (beacon 2s)\n' "$$"
   exit 0
@@ -118,7 +123,7 @@ PROMPT='After reading the complete session-start digest, reply with exactly CYCL
 ) > "$TRANSCRIPT" 2>&1 || fail "Claude credentialed auto-arm session failed: $(tail -20 "$TRANSCRIPT")"
 
 ARM_RUNS=$(wc -l < "$HOME_DIR/state/arm-ran" 2>/dev/null | tr -d ' ')
-[ "$ARM_RUNS" = 2 ] || fail "expected exactly 2 hook-owned arm cycles, got $ARM_RUNS: $(cat "$HOME_DIR/state/arm-ran" 2>/dev/null)"
+[ "$ARM_RUNS" = 4 ] || fail "expected two actionable foreground/successor cycles (4 hook-owned arm invocations), got $ARM_RUNS: $(cat "$HOME_DIR/state/arm-ran" 2>/dev/null)"
 DRAIN_RUNS=$(wc -l < "$HOME_DIR/state/drain-ran" 2>/dev/null | tr -d ' ')
 [ "$DRAIN_RUNS" = 3 ] || fail "expected one session-start drain plus two model wake drains, got $DRAIN_RUNS drains"
 REWAKES=$(jq -r '
@@ -129,7 +134,7 @@ REWAKES=$(jq -r '
 ' "$TRANSCRIPT" 2>/dev/null | awk '/^Stop hook feedback:/{count++} END{print count+0}')
 [ "$REWAKES" -ge 2 ] || fail "expected at least 2 exit-2 rewake deliveries, got $REWAKES"
 grep -q 'stale: fixture-rapid-1' "$TRANSCRIPT" || fail "first rapid rewake reason missing from the transcript"
-grep -q 'stale: fixture-rapid-2' "$TRANSCRIPT" || fail "second rapid rewake reason missing from the transcript"
+grep -q 'stale: fixture-rapid-3' "$TRANSCRIPT" || fail "second rapid rewake reason missing from the transcript"
 [ -s "$HOME_DIR/state/tool-calls.log" ] \
   || fail "Claude emitted no logged Bash tool calls"
 ! grep -q 'fm-session-start.sh' "$HOME_DIR/state/tool-calls.log" \
