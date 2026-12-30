@@ -1,0 +1,4 @@
+Live product surface: bin/fm-wake-drain.sh with bin/fm-wake-lib.sh durable queue
+Synthetic completion: done: LIVE_RESULT_REPLAY_PROOF
+First drain presented the completion. Second drain repeated it and printed its WAKE_ACK_REQUIRED command.
+Applied that command; third drain did not repeat the completion.

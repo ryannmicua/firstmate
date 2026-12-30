@@ -1,0 +1,5 @@
+ok - quarscope 1.1.0-beta.33 on tmux: gated launch, model/effort metadata, harness identity, busy hooks, liveness, and clean worktree
+ok - quarscope 1.1.0-beta.33 on tmux: real steering inbox read and acknowledgement through the TUI composer
+ok - quarscope 1.1.0-beta.33 on tmux: one Escape cancels a running turn promptly, preserves the worker, and settles idle
+ok - quarscope 1.1.0-beta.33 on tmux: /exit and deterministic relaunch restart from the brief and settle idle
+ok - quarscope 1.1.0-beta.33 on tmux: teardown removes the task record, window, and isolated QuarScope data root

@@ -1,0 +1,6 @@
+Live product surface: bin/fm-harness.sh ancestry <pid>
+Synthetic process: real Node process launched with entry path containing a space and ending in quarscope-harness/src/index.js
+2464114 MainThread      node {run-worktree}/.validation live fadhng59/quarscope-harness/src/index.js
+fm-harness result: comm quarscope
+Adversarial synthetic process: unrelated Node -e process with matching text only in a later argument
+fm-harness result: comm codex
