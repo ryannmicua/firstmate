@@ -1,0 +1,10 @@
+Live hc supervisor session evidence
+
+Disposable lab session: fm-hclab-codex-live-696162-25110
+Pinned hc binary: project-pinned Herdr Core 0.1.14
+
+Actual hc terminal (hc get t2): state=live, foreground=bin/fm-supervise-daemon.sh, exit_code=null.
+Actual Firstmate daemon log:
+[2027-01-01T02:40:17+0800] daemon starting (pid 721873); target=fm-hclab-codex-live-696162-25110:t2; target_source=HC_TERMINAL_ID; backend=hc; backend_source=HC_TERMINAL_ID; afk=off; inject_skip='heartbeat'; stale_escalate=240s; batch=90s
+
+This proves real hc core startup, marker-based target/backend discovery, and successful endpoint validation. The lab daemon was stopped, the terminal removed, and the hc lab torn down with bin/fm-hc-lab.sh.

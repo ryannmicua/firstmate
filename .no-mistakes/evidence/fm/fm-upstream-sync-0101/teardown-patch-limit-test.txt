@@ -1,0 +1,8 @@
+Targeted teardown regression evidence
+
+Command: bash tests/fm-teardown.test.sh
+Observed actual product-command cases:
+ok - replayed patch still matches with exactly 500 non-merge PR commits
+ok - more than 500 non-merge PR commits skips patch reads and refuses safely
+
+The test drives bin/fm-teardown.sh against disposable local git/forge fixtures. This is automated fixture evidence, not live product validation.
